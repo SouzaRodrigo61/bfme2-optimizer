@@ -20,8 +20,8 @@ Ultra-lightweight **C++17 (32-bit)** runtime hook (`dinput8.dll`) and standalone
 
 ### Como usar
 1. Feche o jogo.
-2. Dê duplo clique em `dist/bfme-optimizer.exe` (abre a janela gráfica) e clique em **Install / Update**.
-3. Ou via linha de comando: `bfme-optimizer.exe --4k-patch --visual --quiet` (ou `--restore --quiet` para reverter tudo).
+2. Dê duplo clique em `dist/bfme-optimizer.exe` (abre a janela gráfica) e clique em **Install / Update** ou **Run Doctor**.
+3. Ou via linha de comando: `bfme-optimizer.exe --doctor`, `bfme-optimizer.exe --4k-patch --visual --quiet` (ou `--restore --quiet` para reverter tudo).
 
 ---
 

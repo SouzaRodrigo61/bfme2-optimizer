@@ -21,6 +21,7 @@ namespace {
 
 struct Options {
     bool restore = false;
+    bool doctor = false;
     bool useDxvk = false;
     bool dxvkSpecified = false;
     bool install4kPatch = false;
@@ -403,13 +404,152 @@ void ExecutePlan(const Options& opt, Logger& log) {
                                   : L"\r\nDone! (100% Online / BFME Arena CRC-safe)");
 }
 
+bool CheckLargeAddressAware(const fs::path& gameDat) {
+    std::ifstream f(gameDat, std::ios::binary);
+    if (!f) return false;
+    IMAGE_DOS_HEADER dos{};
+    f.read(reinterpret_cast<char*>(&dos), sizeof(dos));
+    if (!f || dos.e_magic != IMAGE_DOS_SIGNATURE) return false;
+    f.seekg(dos.e_lfanew, std::ios::beg);
+    DWORD sig = 0;
+    f.read(reinterpret_cast<char*>(&sig), sizeof(sig));
+    if (!f || sig != IMAGE_NT_SIGNATURE) return false;
+    IMAGE_FILE_HEADER hdr{};
+    f.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
+    return f && ((hdr.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0);
+}
+
+void RunDoctor(const Options& opt, Logger& log) {
+    int okCount = 0;
+    int warnCount = 0;
+    int failCount = 0;
+    auto report = [&](const wchar_t* tag, const std::wstring& msg) {
+        if (wcscmp(tag, L"[OK]") == 0) ++okCount;
+        else if (wcscmp(tag, L"[WARN]") == 0) ++warnCount;
+        else if (wcscmp(tag, L"[FAIL]") == 0) ++failCount;
+        log.Append(std::wstring(tag) + L" " + msg);
+    };
+
+    log.Append(L"=== BFME2 / RotWK / Edain Doctor ===");
+
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatusEx(&ms);
+    unsigned int threads = std::thread::hardware_concurrency();
+    double ramGb = static_cast<double>(ms.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0);
+    wchar_t hwBuf[160]{};
+    _snwprintf_s(hwBuf, 160, _TRUNCATE, L"Hardware: %u CPU threads, %.1f GB RAM", threads, ramGb);
+    report(L"[OK]", hwBuf);
+
+    fs::path appData = GetAppDataDir();
+    if (!appData.empty()) {
+        fs::path launcherJson = appData / "BFME All In One Launcher" / "settings.json";
+        if (fs::exists(launcherJson)) {
+            std::string txt = ReadFileUtf8(launcherJson);
+            if (txt.find("\"LaunchWithAffinity1\": false") != std::string::npos) {
+                report(L"[OK]", L"All-in-One Launcher: multi-core enabled (LaunchWithAffinity1=false)");
+            } else {
+                report(L"[WARN]", L"All-in-One Launcher: LaunchWithAffinity1 is true (pins game to 1 core)");
+            }
+        }
+
+        fs::path arenaJson = appData / "BFME Competetive Arena" / "Settings" / "game_singleCore.json";
+        if (fs::exists(arenaJson)) {
+            std::string txt = ReadFileUtf8(arenaJson);
+            if (txt.find("false") != std::string::npos) {
+                report(L"[OK]", L"Online Arena: multi-core enabled (game_singleCore=false)");
+            } else {
+                report(L"[WARN]", L"Online Arena: game_singleCore is true (pins game to 1 core)");
+            }
+        }
+
+        for (const wchar_t* folder : {L"My Battle for Middle-earth II Files", L"My Rise of the Witch-king Files"}) {
+            fs::path ini = appData / folder / "Options.ini";
+            if (fs::exists(ini)) {
+                std::string txt = ReadFileUtf8(ini);
+                bool eaxOff = txt.find("UseEAX3 = no") != std::string::npos;
+                bool heatOff = txt.find("HeatEffects = no") != std::string::npos;
+                bool threaded = txt.find("IsThreadedLoad = yes") != std::string::npos;
+                if (eaxOff && heatOff && threaded) {
+                    report(L"[OK]", std::wstring(folder) + L"\\Options.ini optimized");
+                } else {
+                    report(L"[WARN]", std::wstring(folder) + L"\\Options.ini not fully optimized");
+                }
+            }
+        }
+    }
+
+    std::vector<fs::path> targets;
+    auto addTarget = [&](const fs::path& p) {
+        std::error_code ec;
+        if (!p.empty() && fs::exists(p / "game.dat", ec)) {
+            for (const auto& existing : targets) {
+                if (fs::equivalent(existing, p, ec)) return;
+            }
+            targets.push_back(p);
+        }
+    };
+    if (!opt.customPath.empty()) addTarget(opt.customPath);
+    addTarget(ReadRegInstallPath(L"SOFTWARE\\Electronic Arts\\Electronic Arts\\The Battle for Middle-earth II"));
+    addTarget(ReadRegInstallPath(L"SOFTWARE\\Electronic Arts\\Electronic Arts\\The Lord of the Rings, The Rise of the Witch-king"));
+    addTarget(L"C:\\BFME2");
+    addTarget(L"C:\\BFME Workshop");
+    addTarget(L"C:\\RotWK");
+
+    if (targets.empty()) {
+        report(L"[FAIL]", L"No BFME2 / RotWK installation found");
+    }
+
+    for (const auto& dir : targets) {
+        std::error_code ec;
+        log.Append(L"");
+        log.Append(L"[Install] " + dir.wstring());
+        if (CheckLargeAddressAware(dir / "game.dat")) {
+            report(L"[OK]", L"4GB Patch (LARGE_ADDRESS_AWARE) active on game.dat");
+        } else {
+            report(L"[FAIL]", L"4GB Patch missing on game.dat (2GB crash risk)");
+        }
+
+        if (fs::exists(dir / "dinput8.dll", ec) && fs::exists(dir / "bfme_opt.ini", ec)) {
+            report(L"[OK]", L"Runtime hook active (dinput8.dll + FastArena + LFH + 1ms Timer + 1MB Sockets)");
+        } else {
+            report(L"[WARN]", L"dinput8.dll runtime hook not installed");
+        }
+
+        if (fs::exists(dir / "__edain_data.big", ec)) {
+            if (fs::exists(dir / "______edain_4k_perf.big", ec)) {
+                report(L"[OK]", L"Edain 4000+ Troops Patch active (______edain_4k_perf.big)");
+            } else {
+                report(L"[INFO]", L"Edain 4000+ Troops Patch not installed (standard online CRC mode)");
+            }
+        }
+
+        if (fs::exists(dir / "d3d9.dll", ec) && fs::exists(dir / "ReShade.ini", ec)) {
+            std::string rlog = ReadFileUtf8(dir / "ReShade.log");
+            if (rlog.find("| ERROR |") != std::string::npos) {
+                report(L"[WARN]", L"ReShade installed, but ReShade.log contains ERROR entries");
+            } else {
+                report(L"[OK]", L"ReShade Visual Pack healthy (SMAA + CAS + Bloom + Vibrance)");
+            }
+        } else {
+            report(L"[INFO]", L"ReShade Visual Pack not installed (native DX9)");
+        }
+    }
+
+    log.Append(L"");
+    wchar_t sumBuf[128]{};
+    _snwprintf_s(sumBuf, 128, _TRUNCATE, L"Doctor summary: %d OK, %d warnings, %d failures.", okCount, warnCount, failCount);
+    log.Append(sumBuf);
+}
+
 // --- Win32 GUI ---
 constexpr int IDC_CHK_4K = 1001;
 constexpr int IDC_CHK_VISUAL = 1002;
 constexpr int IDC_BTN_INSTALL = 1003;
 constexpr int IDC_BTN_RESTORE = 1004;
-constexpr int IDC_BTN_EXIT = 1005;
-constexpr int IDC_EDIT_LOG = 1006;
+constexpr int IDC_BTN_DOCTOR = 1005;
+constexpr int IDC_BTN_EXIT = 1006;
+constexpr int IDC_EDIT_LOG = 1007;
 
 HWND g_chk4k = nullptr;
 HWND g_chkVisual = nullptr;
@@ -474,17 +614,22 @@ LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             HWND btnInstall = CreateWindowW(L"BUTTON", L"Install / Update",
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                20, 166, 170, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_INSTALL), nullptr, nullptr);
+                20, 166, 145, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_INSTALL), nullptr, nullptr);
             setFont(btnInstall);
+
+            HWND btnDoctor = CreateWindowW(L"BUTTON", L"Run Doctor",
+                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                175, 166, 120, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_DOCTOR), nullptr, nullptr);
+            setFont(btnDoctor);
 
             HWND btnRestore = CreateWindowW(L"BUTTON", L"Restore Original",
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                202, 166, 160, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_RESTORE), nullptr, nullptr);
+                305, 166, 145, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_RESTORE), nullptr, nullptr);
             setFont(btnRestore);
 
             HWND btnExit = CreateWindowW(L"BUTTON", L"Exit",
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                450, 166, 100, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_EXIT), nullptr, nullptr);
+                460, 166, 90, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_EXIT), nullptr, nullptr);
             setFont(btnExit);
 
             g_editLog = CreateWindowExW(0, L"EDIT", L"Ready. Choose options above and click 'Install / Update'.\r\n",
@@ -546,7 +691,7 @@ LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
-            if (id == IDC_BTN_INSTALL || id == IDC_BTN_RESTORE) {
+            if (id == IDC_BTN_INSTALL || id == IDC_BTN_RESTORE || id == IDC_BTN_DOCTOR) {
                 Options opt;
                 opt.quiet = true;
                 opt.restore = (id == IDC_BTN_RESTORE);
@@ -554,7 +699,11 @@ LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 opt.installVisual = (SendMessageW(g_chkVisual, BM_GETCHECK, 0, 0) == BST_CHECKED);
                 Logger log;
                 log.editBox = g_editLog;
-                ExecutePlan(opt, log);
+                if (id == IDC_BTN_DOCTOR) {
+                    RunDoctor(opt, log);
+                } else {
+                    ExecutePlan(opt, log);
+                }
             } else if (id == IDC_BTN_EXIT) {
                 DestroyWindow(hwnd);
             }
@@ -601,6 +750,7 @@ void PrintHelp() {
         L"Usage: bfme-optimizer.exe [options]   (or double-click for GUI)\n\n"
         L"Options:\n"
         L"  --install          Install runtime optimizations\n"
+        L"  --doctor           Diagnose game, launcher, 4GB patch, hooks & ReShade\n"
         L"  --4k-patch         Install Edain 4000+ troops .big patch (private/LAN)\n"
         L"  --visual           Install ReShade SMAA + CAS + Vibrance pack\n"
         L"  --dxvk             Enable DXVK Vulkan config\n"
@@ -623,6 +773,7 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
         if (arg == L"--restore") opt.restore = true;
+        else if (arg == L"--doctor") opt.doctor = true;
         else if (arg == L"--4k-patch") opt.install4kPatch = true;
         else if (arg == L"--visual") opt.installVisual = true;
         else if (arg == L"--dxvk") { opt.useDxvk = true; opt.dxvkSpecified = true; }
@@ -633,6 +784,10 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     Logger log;
-    ExecutePlan(opt, log);
+    if (opt.doctor) {
+        RunDoctor(opt, log);
+    } else {
+        ExecutePlan(opt, log);
+    }
     return 0;
 }
