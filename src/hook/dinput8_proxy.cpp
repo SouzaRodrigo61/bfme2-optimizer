@@ -19,7 +19,7 @@ namespace {
 
 struct Config {
     bool enableLfh = true;
-    bool enableFastAllocator = true;
+    bool enableFastAllocator = false;
     bool enableTimer1ms = true;
     bool highPriority = true;
     bool disablePowerThrottling = true;
@@ -115,7 +115,7 @@ void InitPaths(HMODULE self) {
 void LoadConfig() {
     if (!g_iniPath[0]) return;
     g_cfg.enableLfh = GetPrivateProfileIntW(L"Optimization", L"EnableLFH", 1, g_iniPath) != 0;
-    g_cfg.enableFastAllocator = GetPrivateProfileIntW(L"Optimization", L"EnableFastAllocator", 1, g_iniPath) != 0;
+    g_cfg.enableFastAllocator = GetPrivateProfileIntW(L"Optimization", L"EnableFastAllocator", 0, g_iniPath) != 0;
     g_cfg.enableTimer1ms = GetPrivateProfileIntW(L"Optimization", L"EnableTimer1ms", 1, g_iniPath) != 0;
     g_cfg.highPriority = GetPrivateProfileIntW(L"Optimization", L"HighPriority", 1, g_iniPath) != 0;
     g_cfg.disablePowerThrottling = GetPrivateProfileIntW(L"Optimization", L"DisablePowerThrottling", 1, g_iniPath) != 0;

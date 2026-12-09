@@ -305,7 +305,7 @@ void InstallToGameDir(const fs::path& gameDir, const fs::path& exeDir, const Opt
     std::string ini =
         "[Optimization]\n"
         "EnableLFH=1\n"
-        "EnableFastAllocator=1\n"
+        "EnableFastAllocator=0\n"
         "EnableTimer1ms=1\n"
         "HighPriority=1\n"
         "DisablePowerThrottling=1\n"
