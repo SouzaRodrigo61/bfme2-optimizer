@@ -97,10 +97,25 @@ skirmish_patched = patch_text(skirmish_raw, [
      "TargetPriorityModifiers = 100.0 100.0 220.0 100.0 100.0 10.0 5.0 0.0 300.0 100.0 -1.0 -1.0 -1.0 -1.0"),
 ])
 
+gamelod_raw = read_big_entry(r"C:\RotWK\ini.big", r"data\ini\gamelod.ini").decode("latin1")
+ultra_idx = gamelod_raw.index("StaticGameLOD = UltraHigh")
+gamelod_head = gamelod_raw[:ultra_idx]
+gamelod_ultra = gamelod_raw[ultra_idx:]
+gamelod_ultra = patch_text(gamelod_ultra, [
+    ("EffectsLOD = UltraHigh", "EffectsLOD = Medium"),
+    ("MaxParticleCount=3000", "MaxParticleCount=600"),
+    ("UseShadowVolumes=Yes", "UseShadowVolumes=No"),
+    ("UseShadowDecals=Yes", "UseShadowDecals=No"),
+    ("UseShadowMapping = Yes", "UseShadowMapping = No"),
+    ("ShadowLOD = UltraHigh", "ShadowLOD = Low"),
+])
+gamelod_patched = gamelod_head + gamelod_ultra
+
 out_big = r"C:\Users\Rodrigo-Computador\orca\projects\bfme2-mod\dist\______edain_4k_perf.big"
 write_big4(out_big, [
     (r"data\ini\gamedata.ini", gamedata_patched.encode("latin1")),
+    (r"data\ini\gamelod.ini", gamelod_patched.encode("latin1")),
     (r"data\ini\default\aidata.ini", aidata_patched.encode("latin1")),
     (r"data\ini\default\skirmishaidata.ini", skirmish_patched.encode("latin1")),
 ])
-print("Wrote", out_big, "gamedata=", len(gamedata_patched), "aidata=", len(aidata_patched), "skirmish=", len(skirmish_patched))
+print("Wrote", out_big, "gamedata=", len(gamedata_patched), "gamelod=", len(gamelod_patched), "aidata=", len(aidata_patched), "skirmish=", len(skirmish_patched))

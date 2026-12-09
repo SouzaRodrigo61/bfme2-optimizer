@@ -37,7 +37,7 @@ def main():
     assert os.path.exists(OPT_EXE), f"Missing {OPT_EXE}"
 
     entries = read_big4(BIG_PATH)
-    assert len(entries) == 3, f"Expected 3 INI files, got {len(entries)}"
+    assert len(entries) == 4, f"Expected 4 INI files, got {len(entries)}"
     print(f"  [ok] BIG4 structure valid ({len(entries)} sorted entries)")
 
     gd = entries["data\\ini\\gamedata.ini"]
@@ -63,6 +63,13 @@ def main():
     sk = entries["data\\ini\\default\\skirmishaidata.ini"]
     assert "SpecialPowerActivationProbability    = 3 : 4" in sk
     print("  [ok] skirmishaidata.ini invariants verified")
+
+    gl = entries["data\\ini\\gamelod.ini"]
+    assert "MaxParticleCount=600" in gl
+    assert "UseShadowVolumes=No" in gl
+    assert "UseShadowDecals=No" in gl
+    assert "ModelLOD = UltraHigh" in gl
+    print("  [ok] gamelod.ini invariants verified")
 
     res = subprocess.run([OPT_EXE, "--help"], capture_output=True, text=True)
     assert res.returncode == 0, f"--help failed: {res.returncode}"
