@@ -55,12 +55,14 @@ gamedata_patched = patch_text(gamedata_raw, [
 aidata_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\default\aidata.ini").decode("latin1")
 aidata_patched = patch_text(aidata_raw, [
     ("TeamsWealthyRate               = 2.0", "TeamsWealthyRate               = 1.5"),
+    ("GuardInnerModifierHuman        = 1.3", "GuardInnerModifierHuman        = 1.6"),
     ("GuardChaseUnitsDuration        = 2000", "GuardChaseUnitsDuration        = 1200"),
     ("GuardEnemyScanRate             = 600", "GuardEnemyScanRate             = 800"),
     ("GuardEnemyReturnScanRate       = 200", "GuardEnemyReturnScanRate       = 600"),
     ("AlertRangeModifier             = 2.5", "AlertRangeModifier             = 1.6"),
     ("AggressiveRangeModifier        = 4.5", "AggressiveRangeModifier        = 2.5"),
     ("MaxRecruitRadius               = 1200.0", "MaxRecruitRadius               = 700.0"),
+    ("ForceIdleMSEC                  = 200", "ForceIdleMSEC                  = 67"),
     ("MaxRetaliateDistance   = 550.0", "MaxRetaliateDistance   = 400.0"),
 ])
 
