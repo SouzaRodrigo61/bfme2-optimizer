@@ -4,6 +4,7 @@
 #include <ws2tcpip.h>
 #include <mswsock.h>
 #include <windows.h>
+#include <psapi.h>
 #include <unknwn.h>
 #include <mmsystem.h>
 #include <cstdint>
@@ -12,6 +13,7 @@
 
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "psapi.lib")
 
 namespace {
 
@@ -23,6 +25,7 @@ struct Config {
     bool disablePowerThrottling = true;
     int socketBufferKb = 1024;
     bool logEnabled = false;
+    bool telemetryEnabled = false;
 };
 
 Config g_cfg{};
@@ -44,6 +47,8 @@ using FnMalloc = void*(__cdecl*)(size_t size);
 using FnCalloc = void*(__cdecl*)(size_t count, size_t size);
 using FnRealloc = void*(__cdecl*)(void* ptr, size_t newSize);
 using FnFree = void(__cdecl*)(void* ptr);
+using FnSendTo = int(WSAAPI*)(SOCKET s, const char* buf, int len, int flags, const struct sockaddr* to, int tolen);
+using FnRecvFrom = int(WSAAPI*)(SOCKET s, char* buf, int len, int flags, struct sockaddr* from, int* fromlen);
 
 FnDirectInput8Create g_pDirectInput8Create = nullptr;
 FnDllCanUnloadNow g_pDllCanUnloadNow = nullptr;
@@ -60,9 +65,24 @@ FnMalloc g_origMalloc = nullptr;
 FnCalloc g_origCalloc = nullptr;
 FnRealloc g_origRealloc = nullptr;
 FnFree g_origFree = nullptr;
+FnSendTo g_origSendTo = nullptr;
+FnRecvFrom g_origRecvFrom = nullptr;
 
 wchar_t g_iniPath[MAX_PATH]{};
 wchar_t g_logPath[MAX_PATH]{};
+wchar_t g_telemetryPath[MAX_PATH]{};
+HANDLE g_telemetryStopEvent = nullptr;
+HANDLE g_telemetryThread = nullptr;
+DWORD g_startTick = 0;
+
+volatile LONG g_socketsTuned = 0;
+volatile LONG g_sendToCalls = 0;
+volatile LONG g_sendToBytes = 0;
+volatile LONG g_recvFromCalls = 0;
+volatile LONG g_recvFromBytes = 0;
+volatile LONG g_fastFreeCount = 0;
+volatile LONG g_fastReallocInPlace = 0;
+volatile LONG g_crtFallbackAllocs = 0;
 
 void LogMsg(const char* fmt, ...) {
     if (!g_cfg.logEnabled || !g_logPath[0]) return;
@@ -89,6 +109,7 @@ void InitPaths(HMODULE self) {
     }
     _snwprintf_s(g_iniPath, MAX_PATH, _TRUNCATE, L"%sbfme_opt.ini", dir);
     _snwprintf_s(g_logPath, MAX_PATH, _TRUNCATE, L"%sbfme_opt.log", dir);
+    _snwprintf_s(g_telemetryPath, MAX_PATH, _TRUNCATE, L"%sbfme_telemetry.json", dir);
 }
 
 void LoadConfig() {
@@ -102,6 +123,7 @@ void LoadConfig() {
     if (g_cfg.socketBufferKb < 64) g_cfg.socketBufferKb = 64;
     if (g_cfg.socketBufferKb > 4096) g_cfg.socketBufferKb = 4096;
     g_cfg.logEnabled = GetPrivateProfileIntW(L"Optimization", L"LogEnabled", 0, g_iniPath) != 0;
+    g_cfg.telemetryEnabled = GetPrivateProfileIntW(L"Optimization", L"TelemetryEnabled", 0, g_iniPath) != 0;
 }
 
 bool LoadRealDinput8() {
@@ -124,6 +146,7 @@ bool LoadRealDinput8() {
 
 void TuneSocket(SOCKET s, int type, int protocol) {
     if (s == INVALID_SOCKET) return;
+    InterlockedIncrement(&g_socketsTuned);
     int bufBytes = g_cfg.socketBufferKb * 1024;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&bufBytes), sizeof(bufBytes));
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufBytes), sizeof(bufBytes));
@@ -136,6 +159,24 @@ void TuneSocket(SOCKET s, int type, int protocol) {
         BOOL noDelay = TRUE;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
     }
+}
+
+int WSAAPI HookSendTo(SOCKET s, const char* buf, int len, int flags, const struct sockaddr* to, int tolen) {
+    int r = g_origSendTo(s, buf, len, flags, to, tolen);
+    if (r > 0) {
+        InterlockedIncrement(&g_sendToCalls);
+        InterlockedExchangeAdd(&g_sendToBytes, r);
+    }
+    return r;
+}
+
+int WSAAPI HookRecvFrom(SOCKET s, char* buf, int len, int flags, struct sockaddr* from, int* fromlen) {
+    int r = g_origRecvFrom(s, buf, len, flags, from, fromlen);
+    if (r > 0) {
+        InterlockedIncrement(&g_recvFromCalls);
+        InterlockedExchangeAdd(&g_recvFromBytes, r);
+    }
+    return r;
 }
 
 SOCKET WSAAPI HookSocket(int af, int type, int protocol) {
@@ -269,11 +310,13 @@ bool FastFree(void* ptr) {
     node->next = g_binFree[bin];
     g_binFree[bin] = node;
     ReleaseSRWLockExclusive(&g_binLocks[bin]);
+    InterlockedIncrement(&g_fastFreeCount);
     return true;
 }
 
 void* __cdecl HookMalloc(size_t size) {
     if (void* p = FastAlloc(size)) return p;
+    InterlockedIncrement(&g_crtFallbackAllocs);
     return g_origMalloc(size);
 }
 
@@ -284,6 +327,7 @@ void* __cdecl HookCalloc(size_t count, size_t size) {
         std::memset(p, 0, total);
         return p;
     }
+    InterlockedIncrement(&g_crtFallbackAllocs);
     return g_origCalloc(count, size);
 }
 
@@ -306,6 +350,7 @@ void* __cdecl HookRealloc(void* ptr, size_t newSize) {
             size_t cap = BIN_SIZES[hdr->binIndex];
             if (newSize <= cap) {
                 hdr->reqSize = static_cast<uint32_t>(newSize);
+                InterlockedIncrement(&g_fastReallocInPlace);
                 return ptr;
             }
             void* next = HookMalloc(newSize);
@@ -354,6 +399,8 @@ void InstallNetworkHooks() {
     void* targetWSASocketW = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "WSASocketW")) : nullptr;
     void* targetSetSockOpt1 = hWsock32 ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "setsockopt")) : nullptr;
     void* targetSetSockOpt2 = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "setsockopt")) : nullptr;
+    void* targetSendTo1 = (g_cfg.telemetryEnabled && hWsock32) ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "sendto")) : nullptr;
+    void* targetRecvFrom1 = (g_cfg.telemetryEnabled && hWsock32) ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "recvfrom")) : nullptr;
     void* targetHeapCreate = hKernel32 ? reinterpret_cast<void*>(GetProcAddress(hKernel32, "HeapCreate")) : nullptr;
     void* targetMalloc = (g_cfg.enableFastAllocator && hMsvcr71) ? reinterpret_cast<void*>(GetProcAddress(hMsvcr71, "malloc")) : nullptr;
     void* targetCalloc = (g_cfg.enableFastAllocator && hMsvcr71) ? reinterpret_cast<void*>(GetProcAddress(hMsvcr71, "calloc")) : nullptr;
@@ -382,6 +429,10 @@ void InstallNetworkHooks() {
                 if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookWSASocketW), reinterpret_cast<void**>(&g_origWSASocketW))) ++hooked;
             } else if ((targetSetSockOpt1 && cur == targetSetSockOpt1) || (targetSetSockOpt2 && cur == targetSetSockOpt2)) {
                 if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookSetSockOpt), reinterpret_cast<void**>(&g_origSetSockOpt))) ++hooked;
+            } else if (targetSendTo1 && cur == targetSendTo1) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookSendTo), reinterpret_cast<void**>(&g_origSendTo))) ++hooked;
+            } else if (targetRecvFrom1 && cur == targetRecvFrom1) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookRecvFrom), reinterpret_cast<void**>(&g_origRecvFrom))) ++hooked;
             } else if (targetHeapCreate && cur == targetHeapCreate) {
                 if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookHeapCreate), reinterpret_cast<void**>(&g_origHeapCreate))) ++hooked;
             } else if (targetMalloc && cur == targetMalloc) {
@@ -448,7 +499,58 @@ void EnsureAllCpuCores() {
     }
 }
 
+void WriteTelemetrySnapshot() {
+    if (!g_telemetryPath[0]) return;
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc));
+
+    DWORD_PTR procMask = 0, sysMask = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask);
+    DWORD prio = GetPriorityClass(GetCurrentProcess());
+    DWORD uptimeS = (GetTickCount() - g_startTick) / 1000;
+    double wsMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+    double privMb = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+    double arenaMb = g_arenaStart ? static_cast<double>(g_arenaBump - g_arenaStart) / (1024.0 * 1024.0) : 0.0;
+
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, g_telemetryPath, L"w") == 0 && f) {
+        fprintf(f,
+            "{\n"
+            "  \"pid\": %lu,\n"
+            "  \"uptime_s\": %lu,\n"
+            "  \"priority_class\": \"0x%lx\",\n"
+            "  \"affinity_mask\": \"0x%Ix\",\n"
+            "  \"working_set_mb\": %.1f,\n"
+            "  \"private_mb\": %.1f,\n"
+            "  \"fast_arena_used_mb\": %.2f,\n"
+            "  \"fast_alloc_count\": %ld,\n"
+            "  \"fast_free_count\": %ld,\n"
+            "  \"fast_realloc_inplace\": %ld,\n"
+            "  \"crt_fallback_allocs\": %ld,\n"
+            "  \"sockets_tuned\": %ld,\n"
+            "  \"sendto_calls\": %ld,\n"
+            "  \"sendto_bytes\": %ld,\n"
+            "  \"recvfrom_calls\": %ld,\n"
+            "  \"recvfrom_bytes\": %ld\n"
+            "}\n",
+            GetCurrentProcessId(), uptimeS, prio, procMask, wsMb, privMb, arenaMb,
+            g_fastAllocCount, g_fastFreeCount, g_fastReallocInPlace, g_crtFallbackAllocs,
+            g_socketsTuned, g_sendToCalls, g_sendToBytes, g_recvFromCalls, g_recvFromBytes);
+        fclose(f);
+    }
+}
+
+DWORD WINAPI TelemetryThreadProc(LPVOID) {
+    while (WaitForSingleObject(g_telemetryStopEvent, 5000) == WAIT_TIMEOUT) {
+        WriteTelemetrySnapshot();
+    }
+    WriteTelemetrySnapshot();
+    return 0;
+}
+
 void ApplyOptimizations() {
+    g_startTick = GetTickCount();
     EnsureAllCpuCores();
     if (g_cfg.highPriority) {
         if (SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS)) {
@@ -473,6 +575,13 @@ void ApplyOptimizations() {
         InitFastArena();
     }
     InstallNetworkHooks();
+    if (g_cfg.telemetryEnabled) {
+        WriteTelemetrySnapshot();
+        g_telemetryStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (g_telemetryStopEvent) {
+            g_telemetryThread = CreateThread(nullptr, 0, TelemetryThreadProc, nullptr, 0, nullptr);
+        }
+    }
 }
 
 static INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -529,6 +638,16 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
     } else if (reason == DLL_PROCESS_DETACH) {
+        if (g_telemetryStopEvent) {
+            SetEvent(g_telemetryStopEvent);
+            if (g_telemetryThread) {
+                WaitForSingleObject(g_telemetryThread, 1000);
+                CloseHandle(g_telemetryThread);
+                g_telemetryThread = nullptr;
+            }
+            CloseHandle(g_telemetryStopEvent);
+            g_telemetryStopEvent = nullptr;
+        }
         if (g_timerActive) {
             timeEndPeriod(1);
             g_timerActive = false;

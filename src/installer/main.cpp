@@ -310,6 +310,7 @@ void InstallToGameDir(const fs::path& gameDir, const fs::path& exeDir, const Opt
         "HighPriority=1\n"
         "DisablePowerThrottling=1\n"
         "SocketBufferKB=1024\n"
+        "TelemetryEnabled=1\n"
         "LogEnabled=0\n";
     WriteFileUtf8(gameDir / "bfme_opt.ini", ini);
 
