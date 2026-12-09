@@ -1,0 +1,12 @@
+build/
+dist/
+tools/
+payload/
+*.rea
+*.obj
+*.pdb
+*.lib
+*.exp
+*.ilk
+*.log
+.vs/

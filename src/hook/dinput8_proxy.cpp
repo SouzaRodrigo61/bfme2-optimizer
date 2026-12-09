@@ -1,0 +1,371 @@
+#define WIN32_LEAN_AND_MEAN
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <mswsock.h>
+#include <windows.h>
+#include <unknwn.h>
+#include <mmsystem.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "ws2_32.lib")
+
+namespace {
+
+struct Config {
+    bool enableLfh = true;
+    bool enableTimer1ms = true;
+    bool highPriority = true;
+    bool disablePowerThrottling = true;
+    int socketBufferKb = 1024;
+    bool logEnabled = false;
+};
+
+Config g_cfg{};
+HMODULE g_realDinput8 = nullptr;
+bool g_timerActive = false;
+
+using FnDirectInput8Create = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
+using FnDllCanUnloadNow = HRESULT(WINAPI*)();
+using FnDllGetClassObject = HRESULT(WINAPI*)(REFCLSID, REFIID, LPVOID*);
+using FnDllRegisterServer = HRESULT(WINAPI*)();
+using FnDllUnregisterServer = HRESULT(WINAPI*)();
+
+using FnSocket = SOCKET(WSAAPI*)(int af, int type, int protocol);
+using FnWSASocketA = SOCKET(WSAAPI*)(int af, int type, int protocol, LPWSAPROTOCOL_INFOA lpProtocolInfo, GROUP g, DWORD dwFlags);
+using FnWSASocketW = SOCKET(WSAAPI*)(int af, int type, int protocol, LPWSAPROTOCOL_INFOW lpProtocolInfo, GROUP g, DWORD dwFlags);
+using FnSetSockOpt = int(WSAAPI*)(SOCKET s, int level, int optname, const char* optval, int optlen);
+using FnHeapCreate = HANDLE(WINAPI*)(DWORD flOptions, SIZE_T dwInitialSize, SIZE_T dwMaximumSize);
+
+FnDirectInput8Create g_pDirectInput8Create = nullptr;
+FnDllCanUnloadNow g_pDllCanUnloadNow = nullptr;
+FnDllGetClassObject g_pDllGetClassObject = nullptr;
+FnDllRegisterServer g_pDllRegisterServer = nullptr;
+FnDllUnregisterServer g_pDllUnregisterServer = nullptr;
+
+FnSocket g_origSocket = nullptr;
+FnWSASocketA g_origWSASocketA = nullptr;
+FnWSASocketW g_origWSASocketW = nullptr;
+FnSetSockOpt g_origSetSockOpt = nullptr;
+FnHeapCreate g_origHeapCreate = nullptr;
+
+wchar_t g_iniPath[MAX_PATH]{};
+wchar_t g_logPath[MAX_PATH]{};
+
+void LogMsg(const char* fmt, ...) {
+    if (!g_cfg.logEnabled || !g_logPath[0]) return;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, g_logPath, L"a") == 0 && f) {
+        va_list args;
+        va_start(args, fmt);
+        vfprintf(f, fmt, args);
+        va_end(args);
+        fputc('\n', f);
+        fclose(f);
+    }
+}
+
+void InitPaths(HMODULE self) {
+    wchar_t dir[MAX_PATH]{};
+    DWORD len = GetModuleFileNameW(self, dir, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return;
+    for (int i = static_cast<int>(len) - 1; i >= 0; --i) {
+        if (dir[i] == L'\\' || dir[i] == L'/') {
+            dir[i + 1] = L'\0';
+            break;
+        }
+    }
+    _snwprintf_s(g_iniPath, MAX_PATH, _TRUNCATE, L"%sbfme_opt.ini", dir);
+    _snwprintf_s(g_logPath, MAX_PATH, _TRUNCATE, L"%sbfme_opt.log", dir);
+}
+
+void LoadConfig() {
+    if (!g_iniPath[0]) return;
+    g_cfg.enableLfh = GetPrivateProfileIntW(L"Optimization", L"EnableLFH", 1, g_iniPath) != 0;
+    g_cfg.enableTimer1ms = GetPrivateProfileIntW(L"Optimization", L"EnableTimer1ms", 1, g_iniPath) != 0;
+    g_cfg.highPriority = GetPrivateProfileIntW(L"Optimization", L"HighPriority", 1, g_iniPath) != 0;
+    g_cfg.disablePowerThrottling = GetPrivateProfileIntW(L"Optimization", L"DisablePowerThrottling", 1, g_iniPath) != 0;
+    g_cfg.socketBufferKb = static_cast<int>(GetPrivateProfileIntW(L"Optimization", L"SocketBufferKB", 1024, g_iniPath));
+    if (g_cfg.socketBufferKb < 64) g_cfg.socketBufferKb = 64;
+    if (g_cfg.socketBufferKb > 4096) g_cfg.socketBufferKb = 4096;
+    g_cfg.logEnabled = GetPrivateProfileIntW(L"Optimization", L"LogEnabled", 0, g_iniPath) != 0;
+}
+
+bool LoadRealDinput8() {
+    if (g_realDinput8) return true;
+    wchar_t sysDir[MAX_PATH]{};
+    UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH - 16) return false;
+    wchar_t fullPath[MAX_PATH]{};
+    _snwprintf_s(fullPath, MAX_PATH, _TRUNCATE, L"%s\\dinput8.dll", sysDir);
+    g_realDinput8 = LoadLibraryW(fullPath);
+    if (!g_realDinput8) return false;
+
+    g_pDirectInput8Create = reinterpret_cast<FnDirectInput8Create>(GetProcAddress(g_realDinput8, "DirectInput8Create"));
+    g_pDllCanUnloadNow = reinterpret_cast<FnDllCanUnloadNow>(GetProcAddress(g_realDinput8, "DllCanUnloadNow"));
+    g_pDllGetClassObject = reinterpret_cast<FnDllGetClassObject>(GetProcAddress(g_realDinput8, "DllGetClassObject"));
+    g_pDllRegisterServer = reinterpret_cast<FnDllRegisterServer>(GetProcAddress(g_realDinput8, "DllRegisterServer"));
+    g_pDllUnregisterServer = reinterpret_cast<FnDllUnregisterServer>(GetProcAddress(g_realDinput8, "DllUnregisterServer"));
+    return g_pDirectInput8Create != nullptr;
+}
+
+void TuneSocket(SOCKET s, int type, int protocol) {
+    if (s == INVALID_SOCKET) return;
+    int bufBytes = g_cfg.socketBufferKb * 1024;
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&bufBytes), sizeof(bufBytes));
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufBytes), sizeof(bufBytes));
+    if (type == SOCK_DGRAM || protocol == IPPROTO_UDP) {
+        BOOL newBehavior = FALSE;
+        DWORD bytesReturned = 0;
+        WSAIoctl(s, SIO_UDP_CONNRESET, &newBehavior, sizeof(newBehavior), nullptr, 0, &bytesReturned, nullptr, nullptr);
+    }
+    if (type == SOCK_STREAM || protocol == IPPROTO_TCP) {
+        BOOL noDelay = TRUE;
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
+    }
+}
+
+SOCKET WSAAPI HookSocket(int af, int type, int protocol) {
+    SOCKET s = g_origSocket(af, type, protocol);
+    TuneSocket(s, type, protocol);
+    return s;
+}
+
+SOCKET WSAAPI HookWSASocketA(int af, int type, int protocol, LPWSAPROTOCOL_INFOA info, GROUP g, DWORD flags) {
+    SOCKET s = g_origWSASocketA(af, type, protocol, info, g, flags);
+    TuneSocket(s, type, protocol);
+    return s;
+}
+
+SOCKET WSAAPI HookWSASocketW(int af, int type, int protocol, LPWSAPROTOCOL_INFOW info, GROUP g, DWORD flags) {
+    SOCKET s = g_origWSASocketW(af, type, protocol, info, g, flags);
+    TuneSocket(s, type, protocol);
+    return s;
+}
+
+int WSAAPI HookSetSockOpt(SOCKET s, int level, int optname, const char* optval, int optlen) {
+    if (level == SOL_SOCKET && (optname == SO_SNDBUF || optname == SO_RCVBUF) && optval && optlen >= static_cast<int>(sizeof(int))) {
+        int requested = *reinterpret_cast<const int*>(optval);
+        int minBytes = g_cfg.socketBufferKb * 1024;
+        if (requested < minBytes) {
+            return g_origSetSockOpt(s, level, optname, reinterpret_cast<const char*>(&minBytes), sizeof(minBytes));
+        }
+    }
+    return g_origSetSockOpt(s, level, optname, optval, optlen);
+}
+
+HANDLE WINAPI HookHeapCreate(DWORD flOptions, SIZE_T dwInitialSize, SIZE_T dwMaximumSize) {
+    HANDLE h = g_origHeapCreate(flOptions, dwInitialSize, dwMaximumSize);
+    if (h && g_cfg.enableLfh && (flOptions & HEAP_NO_SERIALIZE) == 0) {
+        ULONG lfh = 2;
+        HeapSetInformation(h, HeapCompatibilityInformation, &lfh, sizeof(lfh));
+    }
+    return h;
+}
+
+bool PatchIatSlot(void** slot, void* replacement, void** originalOut) {
+    if (!slot || !replacement) return false;
+    DWORD oldProt = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProt)) return false;
+    if (originalOut && !*originalOut) {
+        *originalOut = *slot;
+    }
+    *slot = replacement;
+    VirtualProtect(slot, sizeof(void*), oldProt, &oldProt);
+    return true;
+}
+
+void InstallNetworkHooks() {
+    HMODULE exe = GetModuleHandleW(nullptr);
+    if (!exe) return;
+    auto base = reinterpret_cast<std::uintptr_t>(exe);
+    auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+
+    auto& impDir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (impDir.VirtualAddress == 0) return;
+
+    HMODULE hWsock32 = GetModuleHandleA("wsock32.dll");
+    HMODULE hWs2_32 = GetModuleHandleA("ws2_32.dll");
+    HMODULE hKernel32 = GetModuleHandleA("kernel32.dll");
+    void* targetSocket1 = hWsock32 ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "socket")) : nullptr;
+    void* targetSocket2 = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "socket")) : nullptr;
+    void* targetWSASocketA = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "WSASocketA")) : nullptr;
+    void* targetWSASocketW = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "WSASocketW")) : nullptr;
+    void* targetSetSockOpt1 = hWsock32 ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "setsockopt")) : nullptr;
+    void* targetSetSockOpt2 = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "setsockopt")) : nullptr;
+    void* targetHeapCreate = hKernel32 ? reinterpret_cast<void*>(GetProcAddress(hKernel32, "HeapCreate")) : nullptr;
+
+    auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + impDir.VirtualAddress);
+    int hooked = 0;
+    for (; imp->Name != 0; ++imp) {
+        const char* dllName = reinterpret_cast<const char*>(base + imp->Name);
+        if (_stricmp(dllName, "wsock32.dll") != 0 &&
+            _stricmp(dllName, "ws2_32.dll") != 0 &&
+            _stricmp(dllName, "kernel32.dll") != 0) {
+            continue;
+        }
+        auto* ft = reinterpret_cast<IMAGE_THUNK_DATA32*>(base + imp->FirstThunk);
+        for (; ft->u1.Function != 0; ++ft) {
+            void* cur = reinterpret_cast<void*>(ft->u1.Function);
+            void** slot = reinterpret_cast<void**>(&ft->u1.Function);
+            if ((targetSocket1 && cur == targetSocket1) || (targetSocket2 && cur == targetSocket2)) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookSocket), reinterpret_cast<void**>(&g_origSocket))) ++hooked;
+            } else if (targetWSASocketA && cur == targetWSASocketA) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookWSASocketA), reinterpret_cast<void**>(&g_origWSASocketA))) ++hooked;
+            } else if (targetWSASocketW && cur == targetWSASocketW) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookWSASocketW), reinterpret_cast<void**>(&g_origWSASocketW))) ++hooked;
+            } else if ((targetSetSockOpt1 && cur == targetSetSockOpt1) || (targetSetSockOpt2 && cur == targetSetSockOpt2)) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookSetSockOpt), reinterpret_cast<void**>(&g_origSetSockOpt))) ++hooked;
+            } else if (targetHeapCreate && cur == targetHeapCreate) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookHeapCreate), reinterpret_cast<void**>(&g_origHeapCreate))) ++hooked;
+            }
+        }
+    }
+    LogMsg("[bfme_opt] Network IAT hooks installed: %d (SocketBufferKB=%d)", hooked, g_cfg.socketBufferKb);
+}
+
+void EnableLowFragmentationHeap() {
+    DWORD count = GetProcessHeaps(0, nullptr);
+    if (count == 0) return;
+    HANDLE stackBuf[64]{};
+    HANDLE* heaps = stackBuf;
+    if (count > 64) {
+        heaps = static_cast<HANDLE*>(HeapAlloc(GetProcessHeap(), 0, count * sizeof(HANDLE)));
+        if (!heaps) return;
+    }
+    DWORD got = GetProcessHeaps(count, heaps);
+    ULONG lfh = 2;
+    DWORD enabled = 0;
+    for (DWORD i = 0; i < got; ++i) {
+        if (HeapSetInformation(heaps[i], HeapCompatibilityInformation, &lfh, sizeof(lfh))) {
+            ++enabled;
+        }
+    }
+    if (heaps != stackBuf) {
+        HeapFree(GetProcessHeap(), 0, heaps);
+    }
+    LogMsg("[bfme_opt] LFH enabled on %lu/%lu heaps", enabled, got);
+}
+
+void DisablePowerThrottling() {
+    using FnSetProcessInformation = BOOL(WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (!k32) return;
+    auto fn = reinterpret_cast<FnSetProcessInformation>(GetProcAddress(k32, "SetProcessInformation"));
+    if (!fn) return;
+    PROCESS_POWER_THROTTLING_STATE pts{};
+    pts.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    pts.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    pts.StateMask = 0;
+    if (fn(GetCurrentProcess(), ProcessPowerThrottling, &pts, sizeof(pts))) {
+        LogMsg("[bfme_opt] Windows Power Throttling disabled");
+    }
+}
+
+void EnsureAllCpuCores() {
+    DWORD_PTR procMask = 0;
+    DWORD_PTR sysMask = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask)) {
+        if (sysMask != 0 && procMask != sysMask) {
+            if (SetProcessAffinityMask(GetCurrentProcess(), sysMask)) {
+                LogMsg("[bfme_opt] Restored full CPU affinity mask (0x%Ix)", sysMask);
+            }
+        }
+    }
+}
+
+void ApplyOptimizations() {
+    EnsureAllCpuCores();
+    if (g_cfg.highPriority) {
+        if (SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS)) {
+            LogMsg("[bfme_opt] Process priority set to HIGH_PRIORITY_CLASS");
+        }
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+    }
+    if (g_cfg.disablePowerThrottling) {
+        DisablePowerThrottling();
+    }
+    if (g_cfg.enableTimer1ms) {
+        if (timeBeginPeriod(1) == TIMERR_NOERROR) {
+            g_timerActive = true;
+            LogMsg("[bfme_opt] timeBeginPeriod(1) active");
+        }
+    }
+    if (g_cfg.enableLfh) {
+        EnableLowFragmentationHeap();
+    }
+    InstallNetworkHooks();
+}
+
+static INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
+
+BOOL CALLBACK InitOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
+    InitPaths(GetModuleHandleW(L"dinput8.dll"));
+    LoadConfig();
+    LoadRealDinput8();
+    ApplyOptimizations();
+    return TRUE;
+}
+
+void EnsureInitialized() {
+    InitOnceExecuteOnce(&g_initOnce, InitOnceCallback, nullptr, nullptr);
+}
+
+} // namespace
+
+extern "C" {
+
+HRESULT WINAPI Proxy_DirectInput8Create(HINSTANCE hinst, DWORD dwVersion, REFIID riidltf, LPVOID* ppvOut, LPUNKNOWN punkOuter) {
+    EnsureInitialized();
+    if (!g_pDirectInput8Create) return E_FAIL;
+    return g_pDirectInput8Create(hinst, dwVersion, riidltf, ppvOut, punkOuter);
+}
+
+HRESULT WINAPI Proxy_DllCanUnloadNow() {
+    EnsureInitialized();
+    if (!g_pDllCanUnloadNow) return S_FALSE;
+    return g_pDllCanUnloadNow();
+}
+
+HRESULT WINAPI Proxy_DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
+    EnsureInitialized();
+    if (!g_pDllGetClassObject) return CLASS_E_CLASSNOTAVAILABLE;
+    return g_pDllGetClassObject(rclsid, riid, ppv);
+}
+
+HRESULT WINAPI Proxy_DllRegisterServer() {
+    EnsureInitialized();
+    if (!g_pDllRegisterServer) return E_FAIL;
+    return g_pDllRegisterServer();
+}
+
+HRESULT WINAPI Proxy_DllUnregisterServer() {
+    EnsureInitialized();
+    if (!g_pDllUnregisterServer) return E_FAIL;
+    return g_pDllUnregisterServer();
+}
+
+} // extern "C"
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(hModule);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        if (g_timerActive) {
+            timeEndPeriod(1);
+            g_timerActive = false;
+        }
+        if (g_realDinput8) {
+            FreeLibrary(g_realDinput8);
+            g_realDinput8 = nullptr;
+        }
+    }
+    return TRUE;
+}
