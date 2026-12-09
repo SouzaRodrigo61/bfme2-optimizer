@@ -51,29 +51,31 @@ int main() {
     }
     fs::remove(dir / "bfme_telemetry.json");
 
-    HMODULE hDll = LoadLibraryW((dir / "dinput8.dll").c_str());
+    HMODULE hDll = LoadLibraryW((dir / "winmm.dll").c_str());
     if (!hDll) {
-        std::printf("FAIL: could not load dinput8.dll\n");
+        std::printf("FAIL: could not load winmm.dll\n");
         return 1;
     }
 
-    using FnDi8 = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
-    auto pDi8 = reinterpret_cast<FnDi8>(GetProcAddress(hDll, "DirectInput8Create"));
-    auto pCanUnload = GetProcAddress(hDll, "DllCanUnloadNow");
-    auto pGetClass = GetProcAddress(hDll, "DllGetClassObject");
-    auto pReg = GetProcAddress(hDll, "DllRegisterServer");
-    auto pUnreg = GetProcAddress(hDll, "DllUnregisterServer");
+    using FnTimeBeginPeriod = UINT(WINAPI*)(UINT);
+    using FnTimeGetTime = DWORD(WINAPI*)();
+    auto pBegin = reinterpret_cast<FnTimeBeginPeriod>(GetProcAddress(hDll, "timeBeginPeriod"));
+    auto pEnd = reinterpret_cast<FnTimeBeginPeriod>(GetProcAddress(hDll, "timeEndPeriod"));
+    auto pGetTime = reinterpret_cast<FnTimeGetTime>(GetProcAddress(hDll, "timeGetTime"));
+    auto pWaveOpen = GetProcAddress(hDll, "waveOutOpen");
+    auto pMixerOpen = GetProcAddress(hDll, "mixerOpen");
 
-    if (!pDi8 || !pCanUnload || !pGetClass || !pReg || !pUnreg) {
-        std::printf("FAIL: missing proxy export(s)\n");
+    if (!pBegin || !pEnd || !pGetTime || !pWaveOpen || !pMixerOpen) {
+        std::printf("FAIL: missing winmm.dll export(s)\n");
         return 1;
     }
-    std::printf("  [ok] All 5 dinput8.dll exports resolved\n");
+    std::printf("  [ok] winmm.dll exports resolved (game.dat + mss32.dll)\n");
 
-    // Trigger lazy EnsureInitialized() via DirectInput8Create
-    void* dummyOut = nullptr;
-    const GUID dummyIid = {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
-    pDi8(GetModuleHandleW(nullptr), 0x0800, dummyIid, &dummyOut, nullptr);
+    // Trigger lazy EnsureInitialized() via timeGetTime()
+    DWORD t0 = pGetTime();
+    if (t0 == 0) {
+        std::printf("WARN: timeGetTime returned 0\n");
+    }
 
     // 1. Verify HIGH_PRIORITY_CLASS
     DWORD prio = GetPriorityClass(GetCurrentProcess());
@@ -140,6 +142,6 @@ int main() {
 
     FreeLibrary(hDll);
     WSACleanup();
-    std::printf("PASS: All dinput8.dll hook tests passed!\n");
+    std::printf("PASS: All winmm.dll hook tests passed!\n");
     return 0;
 }

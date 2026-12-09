@@ -4,14 +4,14 @@
 
 # BFME2 / RotWK / Edain Community Performance & Visual Optimizer
 
-Ultra-lightweight **C++17 (32-bit)** runtime hook (`dinput8.dll`) and standalone single-file Windows GUI/CLI installer (`bfme-optimizer.exe`) for *The Battle for Middle-earth II*, *The Rise of the Witch-king*, and *Edain Mod*.
+Ultra-lightweight **C++17 (32-bit)** runtime hook (`winmm.dll`, compatible with Online Arena's `dinput8.dll`) and standalone single-file Windows GUI/CLI installer (`bfme-optimizer.exe`) for *The Battle for Middle-earth II*, *The Rise of the Witch-king*, and *Edain Mod*.
 
 ---
 
 ## Portugues (PT-BR)
 
 ### O que faz (100% Online / BFME Arena Safe)
-- **Desbloqueio Multi-Core:** desativa `LaunchWithAffinity1` (All-in-One Launcher) e `game_singleCore.json` (Online Arena), e restaura a máscara completa de CPU via `dinput8.dll`.
+- **Desbloqueio Multi-Core:** desativa `LaunchWithAffinity1` (All-in-One Launcher) e `game_singleCore.json` (Online Arena), e restaura a máscara completa de CPU via `winmm.dll`.
 - **Memória e Alocação:** ativa **Low Fragmentation Heap (LFH)** em todos os heaps existentes e dinâmicos (`HeapCreate`), além de aplicar o **4GB Patch (`LARGE_ADDRESS_AWARE`)** no `game.dat`.
 - **Rede P2P / Lockstep:** hooks IAT em `socket`, `WSASocketA/W` e `setsockopt` garantindo buffers UDP/TCP de **1 MB**, `TCP_NODELAY` e `SIO_UDP_CONNRESET = FALSE`.
 - **Scheduler e Timer:** `timeBeginPeriod(1)` (1 ms), `HIGH_PRIORITY_CLASS` e desativação de Windows Power Throttling.
@@ -28,7 +28,7 @@ Ultra-lightweight **C++17 (32-bit)** runtime hook (`dinput8.dll`) and standalone
 ## English
 
 ### Features (100% Online / BFME Arena CRC-Safe)
-- **Multi-Core Unlock:** disables single-core affinity in *All-in-One Launcher*, *Online Arena*, and enforces full CPU affinity mask in `dinput8.dll`.
+- **Multi-Core Unlock:** disables single-core affinity in *All-in-One Launcher*, *Online Arena*, and enforces full CPU affinity mask in `winmm.dll`.
 - **Memory & 4GB Patch:** enables Windows **LFH** on all current and dynamic heaps (`HeapCreate`) and ensures `LARGE_ADDRESS_AWARE` on `game.dat`.
 - **UDP/TCP Network Tuning:** IAT hooks on `socket`/`WSASocket`/`setsockopt` enforcing **1 MB** socket buffers, `TCP_NODELAY`, and `SIO_UDP_CONNRESET = FALSE`.
 - **1ms Timer & Priority:** `timeBeginPeriod(1)`, `HIGH_PRIORITY_CLASS`, and Windows Power Throttling disabled.

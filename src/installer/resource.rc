@@ -1,4 +1,4 @@
-101 RCDATA "..\\..\\dist\\dinput8.dll"
+101 RCDATA "..\\..\\dist\\winmm.dll"
 102 RCDATA "..\\..\\dist\\______edain_4k_perf.big"
 103 RCDATA "..\\..\\payload\\visual\\d3d9.dll"
 104 RCDATA "..\\..\\payload\\visual\\ReShade.ini"

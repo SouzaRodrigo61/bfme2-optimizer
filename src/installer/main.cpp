@@ -249,7 +249,7 @@ void InstallToGameDir(const fs::path& gameDir, const fs::path& exeDir, const Opt
     log.Append(L"[Target] " + gameDir.wstring());
 
     if (opt.restore) {
-        fs::remove(gameDir / "dinput8.dll", ec);
+        fs::remove(gameDir / "winmm.dll", ec);
         fs::remove(gameDir / "bfme_opt.ini", ec);
         fs::remove(gameDir / "bfme_opt.log", ec);
         fs::remove(gameDir / "dxvk.conf", ec);
@@ -273,20 +273,20 @@ void InstallToGameDir(const fs::path& gameDir, const fs::path& exeDir, const Opt
         log.Append(L"  - 4GB Patch (LAA): skipped/in use");
     }
 
-    fs::path srcDll = exeDir / "dinput8.dll";
+    fs::path srcDll = exeDir / "winmm.dll";
     if (!fs::exists(srcDll, ec)) {
-        srcDll = exeDir / "payload" / "dinput8.dll";
+        srcDll = exeDir / "payload" / "winmm.dll";
     }
     bool dllOk = false;
     if (fs::exists(srcDll, ec)) {
-        dllOk = fs::copy_file(srcDll, gameDir / "dinput8.dll", fs::copy_options::overwrite_existing, ec);
+        dllOk = fs::copy_file(srcDll, gameDir / "winmm.dll", fs::copy_options::overwrite_existing, ec);
     } else {
-        dllOk = WriteEmbeddedResource(101, gameDir / "dinput8.dll");
+        dllOk = WriteEmbeddedResource(101, gameDir / "winmm.dll");
     }
     if (dllOk) {
-        log.Append(L"  - Installed dinput8.dll (LFH + 1ms Timer + HighPriority + 1MB Socket Buffers)");
+        log.Append(L"  - Installed winmm.dll (Arena-safe: LFH + 1ms Timer + HighPriority + 1MB Sockets)");
     } else {
-        log.Append(L"  - Failed to install dinput8.dll (close game.dat first if running).");
+        log.Append(L"  - Failed to install winmm.dll (close game.dat first if running).");
     }
 
     if (opt.install4kPatch && fs::exists(gameDir / "__edain_data.big", ec)) {
@@ -506,10 +506,10 @@ void RunDoctor(const Options& opt, Logger& log) {
             report(L"[FAIL]", L"4GB Patch missing on game.dat (2GB crash risk)");
         }
 
-        if (fs::exists(dir / "dinput8.dll", ec) && fs::exists(dir / "bfme_opt.ini", ec)) {
-            report(L"[OK]", L"Runtime hook active (dinput8.dll + FastArena + LFH + 1ms Timer + 1MB Sockets)");
+        if (fs::exists(dir / "winmm.dll", ec) && fs::exists(dir / "bfme_opt.ini", ec)) {
+            report(L"[OK]", L"Runtime hook active (winmm.dll + LFH + 1ms Timer + 1MB Sockets, Arena-safe)");
         } else {
-            report(L"[WARN]", L"dinput8.dll runtime hook not installed");
+            report(L"[WARN]", L"winmm.dll runtime hook not installed");
         }
 
         if (fs::exists(dir / "__edain_data.big", ec)) {

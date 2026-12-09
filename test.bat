@@ -21,7 +21,7 @@ cl /nologo /O2 /MT /std:c++17 /EHsc ^
   /link ws2_32.lib
 if errorlevel 1 exit /b 1
 
-copy /y dist\dinput8.dll build\test\dinput8.dll >nul
+copy /y dist\winmm.dll build\test\winmm.dll >nul
 build\test\test_hook.exe
 if errorlevel 1 exit /b 1
 

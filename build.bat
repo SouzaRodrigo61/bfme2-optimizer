@@ -6,12 +6,12 @@ if errorlevel 1 exit /b 1
 if not exist build mkdir build
 if not exist dist mkdir dist
 
-echo [1/3] Building 32-bit dinput8.dll hook...
+echo [1/3] Building 32-bit winmm.dll hook...
 cl /nologo /O2 /MT /std:c++17 /EHsc /LD ^
-  src\hook\dinput8_proxy.cpp ^
-  /Fe:dist\dinput8.dll ^
+  src\hook\winmm_proxy.cpp ^
+  /Fe:dist\winmm.dll ^
   /Fo:build\ ^
-  /link /DEF:src\hook\dinput8.def winmm.lib ws2_32.lib
+  /link /DEF:src\hook\winmm.def ws2_32.lib
 if errorlevel 1 exit /b 1
 
 echo [2/3] Compiling embedded DLL + Visual + 4K Patch resources...
