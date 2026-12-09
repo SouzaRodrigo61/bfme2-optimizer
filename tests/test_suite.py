@@ -45,9 +45,12 @@ def main():
     assert "MaxPathfindCellsPerFrame            = 40000" in gd
     assert "MaxCellsFindPathLimit               = 30000" in gd
     assert "UseShadowVolumes            = No" in gd
+    assert "UseShadowDecals             = No" in gd
+    assert "UseBehindBuildingMarker     = No" in gd
+    assert "MaxParticleCount      = 500" in gd
     assert "MaxTerrainTracks             = 10" in gd, "MaxTerrainTracks must be > 0 (D3DERR_INVALIDCALL guard)"
     assert "MaxTerrainTracks             = 0" not in gd
-    assert "DefaultCameraMaxHeight         = 380.0" in gd
+    assert "DefaultCameraMaxHeight         = 320.0" in gd
     print("  [ok] gamedata.ini invariants verified")
 
     ai = entries["data\\ini\\default\\aidata.ini"]
