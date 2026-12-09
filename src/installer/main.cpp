@@ -233,11 +233,8 @@ void InstallVisualPack(const fs::path& gameDir, Logger& log) {
     ok &= WriteEmbeddedResource(109, gameDir / "reshade-shaders" / "Shaders" / "SweetFX" / "Vibrance.fx");
     ok &= WriteEmbeddedResource(110, gameDir / "reshade-shaders" / "Textures" / "SweetFX" / "AreaTex.png");
     ok &= WriteEmbeddedResource(111, gameDir / "reshade-shaders" / "Textures" / "SweetFX" / "SearchTex.png");
-    ok &= WriteEmbeddedResource(112, gameDir / "reshade-shaders" / "Shaders" / "qUINT" / "qUINT_common.fxh");
-    ok &= WriteEmbeddedResource(113, gameDir / "reshade-shaders" / "Shaders" / "qUINT" / "qUINT_mxao.fx");
-    ok &= WriteEmbeddedResource(114, gameDir / "reshade-shaders" / "Shaders" / "qUINT" / "qUINT_bloom.fx");
     if (ok) {
-        log.Append(L"  - Installed ReShade Visual Pack (MXAO + SMAA Ultra + CAS + Bloom + Vibrance, F12)");
+        log.Append(L"  - Installed ReShade Visual Pack (SMAA Ultra + CAS + Vibrance, F12)");
     } else {
         log.Append(L"  - Failed to install some ReShade files (close game.dat if running).");
     }
@@ -528,7 +525,7 @@ void RunDoctor(const Options& opt, Logger& log) {
             if (rlog.find("| ERROR |") != std::string::npos) {
                 report(L"[WARN]", L"ReShade installed, but ReShade.log contains ERROR entries");
             } else {
-                report(L"[OK]", L"ReShade Visual Pack healthy (SMAA + CAS + Bloom + Vibrance)");
+                report(L"[OK]", L"ReShade Visual Pack healthy (SMAA Ultra + CAS + Vibrance)");
             }
         } else {
             report(L"[INFO]", L"ReShade Visual Pack not installed (native DX9)");
@@ -605,7 +602,7 @@ LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             setFont(g_chk4k);
 
             g_chkVisual = CreateWindowW(L"BUTTON",
-                L"Visual Pack (ReShade SMAA + CAS + Bloom + Vibrance, F12 toggle)",
+                L"Visual Pack (ReShade SMAA Ultra + CAS + Vibrance, F12 toggle)",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 20, 130, 530, 22, hwnd, reinterpret_cast<HMENU>(IDC_CHK_VISUAL), nullptr, nullptr);
             SendMessageW(g_chkVisual, BM_SETCHECK, BST_CHECKED, 0);

@@ -1,0 +1,68 @@
+import struct
+
+def read_big_entry(path, target):
+    with open(path, "rb") as f:
+        hdr = f.read(16)
+        _, num_files, _ = struct.unpack(">III", hdr[4:16])
+        for _ in range(num_files):
+            off, sz = struct.unpack(">II", f.read(8))
+            name_bytes = bytearray()
+            while True:
+                b = f.read(1)
+                if not b or b == b"\x00":
+                    break
+                name_bytes.extend(b)
+            name = name_bytes.decode("latin1", "ignore")
+            if name.lower() == target.lower():
+                f.seek(off)
+                return f.read(sz)
+    raise RuntimeError(f"{target} not found in {path}")
+
+def write_big4(out_path, entries):
+    header_size = 16 + sum(8 + len(n.encode("latin1")) + 1 for n, _ in entries)
+    total_size = header_size + sum(len(d) for _, d in entries)
+    with open(out_path, "wb") as f:
+        f.write(b"BIG4")
+        f.write(struct.pack("<I", total_size))
+        f.write(struct.pack(">II", len(entries), header_size))
+        cur_off = header_size
+        for n, d in entries:
+            f.write(struct.pack(">II", cur_off, len(d)))
+            f.write(n.encode("latin1") + b"\x00")
+            cur_off += len(d)
+        for _, d in entries:
+            f.write(d)
+
+def patch_text(text, replacements):
+    for old, new in replacements:
+        assert old in text, f"Missing: {old}"
+        text = text.replace(old, new, 1)
+    return text
+
+gamedata_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\gamedata.ini").decode("latin1")
+gamedata_patched = patch_text(gamedata_raw, [
+    ("UseShadowVolumes            = Yes", "UseShadowVolumes            = No"),
+    ("UseSimpleHordeDecals        = No", "UseSimpleHordeDecals        = Yes"),
+    ("TerrainLODTargetTimeMS      = 45", "TerrainLODTargetTimeMS      = 33"),
+    ("MaxParticleCount      = 2500", "MaxParticleCount      = 1200"),
+    ("NetworkRunAheadSlack              = 10", "NetworkRunAheadSlack              = 15"),
+    ("NetworkDisconnectTime             = 15000", "NetworkDisconnectTime             = 30000"),
+    ("MaxPathfindCellsPerFrame            = 4000", "MaxPathfindCellsPerFrame            = 24000"),
+])
+
+aidata_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\default\aidata.ini").decode("latin1")
+aidata_patched = patch_text(aidata_raw, [
+    ("TeamsWealthyRate               = 2.0", "TeamsWealthyRate               = 1.5"),
+    ("GuardEnemyScanRate             = 600", "GuardEnemyScanRate             = 800"),
+    ("GuardEnemyReturnScanRate       = 200", "GuardEnemyReturnScanRate       = 600"),
+    ("AlertRangeModifier             = 2.5", "AlertRangeModifier             = 1.6"),
+    ("AggressiveRangeModifier        = 4.5", "AggressiveRangeModifier        = 2.5"),
+    ("MaxRecruitRadius               = 1200.0", "MaxRecruitRadius               = 700.0"),
+])
+
+out_big = r"C:\Users\Rodrigo-Computador\orca\projects\bfme2-mod\dist\______edain_4k_perf.big"
+write_big4(out_big, [
+    (r"data\ini\gamedata.ini", gamedata_patched.encode("latin1")),
+    (r"data\ini\default\aidata.ini", aidata_patched.encode("latin1")),
+])
+print("Wrote", out_big, "gamedata=", len(gamedata_patched), "aidata=", len(aidata_patched))
