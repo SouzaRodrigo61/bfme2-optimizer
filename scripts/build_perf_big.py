@@ -48,7 +48,7 @@ gamedata_patched = patch_text(gamedata_raw, [
     ("MaxParticleCount      = 2500", "MaxParticleCount      = 1200"),
     ("MaxFieldParticleCount = 30", "MaxFieldParticleCount = 15"),
     ("MakeTrackMarks               = Yes", "MakeTrackMarks               = No"),
-    ("MaxTerrainTracks             = 100", "MaxTerrainTracks             = 0"),
+    ("MaxTerrainTracks             = 100", "MaxTerrainTracks             = 10"),
     ("AnimationSharingCap              = 100", "AnimationSharingCap              = 60"),
     ("AnimationSharingFrameTolerance   = 5", "AnimationSharingFrameTolerance   = 8"),
     ("NetworkRunAheadSlack              = 10", "NetworkRunAheadSlack              = 15"),
