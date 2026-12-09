@@ -23,7 +23,7 @@ cl /nologo /O2 /MT /std:c++17 /EHsc ^
   src\installer\main.cpp build\installer.res ^
   /Fe:dist\bfme-optimizer.exe ^
   /Fo:build\ ^
-  /link advapi32.lib shell32.lib user32.lib gdi32.lib comctl32.lib
+  /link advapi32.lib shell32.lib user32.lib gdi32.lib comctl32.lib dwmapi.lib
 if errorlevel 1 exit /b 1
 
 echo Build succeeded! Standalone installer: dist\bfme-optimizer.exe

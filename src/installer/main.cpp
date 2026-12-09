@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -412,61 +413,135 @@ constexpr int IDC_EDIT_LOG = 1006;
 HWND g_chk4k = nullptr;
 HWND g_chkVisual = nullptr;
 HWND g_editLog = nullptr;
+HWND g_lblTitle = nullptr;
+HWND g_lblSub = nullptr;
 HFONT g_font = nullptr;
+HFONT g_fontTitle = nullptr;
+HBRUSH g_bgBrush = nullptr;
+HBRUSH g_panelBrush = nullptr;
+
+constexpr COLORREF COL_BG = RGB(18, 20, 24);
+constexpr COLORREF COL_PANEL = RGB(27, 31, 39);
+constexpr COLORREF COL_GOLD = RGB(212, 175, 55);
+constexpr COLORREF COL_TEXT = RGB(236, 230, 214);
+constexpr COLORREF COL_MUTED = RGB(165, 160, 148);
 
 LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
+            BOOL dark = TRUE;
+            DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+            g_bgBrush = CreateSolidBrush(COL_BG);
+            g_panelBrush = CreateSolidBrush(COL_PANEL);
             g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                  DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            g_fontTitle = CreateFontW(-20, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                      DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
             auto setFont = [&](HWND h) { SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE); };
 
-            HWND lbl = CreateWindowW(L"STATIC",
-                L"BFME2 / RotWK / Edain Optimizer (Close the game before installing)",
-                WS_CHILD | WS_VISIBLE, 16, 14, 520, 22, hwnd, nullptr, nullptr, nullptr);
-            setFont(lbl);
+            g_lblTitle = CreateWindowW(L"STATIC",
+                L"BFME2 / RotWK / Edain Optimizer",
+                WS_CHILD | WS_VISIBLE, 20, 14, 530, 28, hwnd, nullptr, nullptr, nullptr);
+            SendMessageW(g_lblTitle, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontTitle), TRUE);
+
+            g_lblSub = CreateWindowW(L"STATIC",
+                L"Close the game before installing. 100% reversible.",
+                WS_CHILD | WS_VISIBLE, 20, 44, 530, 20, hwnd, nullptr, nullptr, nullptr);
+            setFont(g_lblSub);
 
             HWND chkCore = CreateWindowW(L"BUTTON",
                 L"Core Online Optimizations (Multi-Core + LFH + 1ms Timer + 1MB Sockets + 4GB)",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_DISABLED,
-                16, 44, 520, 22, hwnd, nullptr, nullptr, nullptr);
+                20, 74, 530, 22, hwnd, nullptr, nullptr, nullptr);
             SendMessageW(chkCore, BM_SETCHECK, BST_CHECKED, 0);
             setFont(chkCore);
 
             g_chk4k = CreateWindowW(L"BUTTON",
-                L"Edain 4000+ Troops Patch (.big - ALL cousins/players in match must enable)",
+                L"Edain 4000+ Troops Patch (.big - ALL players in match must enable)",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                16, 72, 520, 22, hwnd, reinterpret_cast<HMENU>(IDC_CHK_4K), nullptr, nullptr);
+                20, 102, 530, 22, hwnd, reinterpret_cast<HMENU>(IDC_CHK_4K), nullptr, nullptr);
             setFont(g_chk4k);
 
             g_chkVisual = CreateWindowW(L"BUTTON",
-                L"Visual Pack (ReShade SMAA + CAS Sharpening + Vibrance, F12 toggle)",
+                L"Visual Pack (ReShade SMAA + CAS + Bloom + Vibrance, F12 toggle)",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                16, 100, 520, 22, hwnd, reinterpret_cast<HMENU>(IDC_CHK_VISUAL), nullptr, nullptr);
+                20, 130, 530, 22, hwnd, reinterpret_cast<HMENU>(IDC_CHK_VISUAL), nullptr, nullptr);
             SendMessageW(g_chkVisual, BM_SETCHECK, BST_CHECKED, 0);
             setFont(g_chkVisual);
 
             HWND btnInstall = CreateWindowW(L"BUTTON", L"Install / Update",
-                WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                16, 134, 150, 32, hwnd, reinterpret_cast<HMENU>(IDC_BTN_INSTALL), nullptr, nullptr);
+                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                20, 166, 170, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_INSTALL), nullptr, nullptr);
             setFont(btnInstall);
 
             HWND btnRestore = CreateWindowW(L"BUTTON", L"Restore Original",
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                178, 134, 150, 32, hwnd, reinterpret_cast<HMENU>(IDC_BTN_RESTORE), nullptr, nullptr);
+                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                202, 166, 160, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_RESTORE), nullptr, nullptr);
             setFont(btnRestore);
 
             HWND btnExit = CreateWindowW(L"BUTTON", L"Exit",
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                436, 134, 100, 32, hwnd, reinterpret_cast<HMENU>(IDC_BTN_EXIT), nullptr, nullptr);
+                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                450, 166, 100, 34, hwnd, reinterpret_cast<HMENU>(IDC_BTN_EXIT), nullptr, nullptr);
             setFont(btnExit);
 
-            g_editLog = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"Ready. Choose options above and click 'Install / Update'.\r\n",
-                WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                16, 178, 520, 210, hwnd, reinterpret_cast<HMENU>(IDC_EDIT_LOG), nullptr, nullptr);
+            g_editLog = CreateWindowExW(0, L"EDIT", L"Ready. Choose options above and click 'Install / Update'.\r\n",
+                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                20, 214, 530, 210, hwnd, reinterpret_cast<HMENU>(IDC_EDIT_LOG), nullptr, nullptr);
             setFont(g_editLog);
             return 0;
+        }
+        case WM_ERASEBKGND: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, g_bgBrush);
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            HWND ctrl = reinterpret_cast<HWND>(lParam);
+            if (ctrl == g_editLog) {
+                SetTextColor(hdc, COL_TEXT);
+                SetBkColor(hdc, COL_PANEL);
+                return reinterpret_cast<LRESULT>(g_panelBrush);
+            }
+            SetBkMode(hdc, TRANSPARENT);
+            if (ctrl == g_lblTitle) SetTextColor(hdc, COL_GOLD);
+            else if (ctrl == g_lblSub) SetTextColor(hdc, COL_MUTED);
+            else SetTextColor(hdc, COL_TEXT);
+            return reinterpret_cast<LRESULT>(g_bgBrush);
+        }
+        case WM_CTLCOLORBTN: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, COL_TEXT);
+            return reinterpret_cast<LRESULT>(g_bgBrush);
+        }
+        case WM_DRAWITEM: {
+            auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            if (dis->CtlType == ODT_BUTTON) {
+                bool isPrimary = (dis->CtlID == IDC_BTN_INSTALL);
+                bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+                COLORREF bg = isPrimary ? (pressed ? RGB(150, 118, 32) : RGB(192, 152, 46))
+                                        : (pressed ? RGB(42, 48, 60) : RGB(34, 39, 49));
+                COLORREF fg = isPrimary ? RGB(18, 20, 24) : COL_TEXT;
+                HBRUSH br = CreateSolidBrush(bg);
+                HPEN pen = CreatePen(PS_SOLID, 1, isPrimary ? COL_GOLD : RGB(70, 76, 90));
+                SelectObject(dis->hDC, br);
+                SelectObject(dis->hDC, pen);
+                RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 6, 6);
+                DeleteObject(br);
+                DeleteObject(pen);
+                wchar_t text[64]{};
+                GetWindowTextW(dis->hwndItem, text, 64);
+                SetBkMode(dis->hDC, TRANSPARENT);
+                SetTextColor(dis->hDC, fg);
+                DrawTextW(dis->hDC, text, -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                return TRUE;
+            }
+            break;
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
@@ -486,6 +561,9 @@ LRESULT CALLBACK GuiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_DESTROY:
             if (g_font) DeleteObject(g_font);
+            if (g_fontTitle) DeleteObject(g_fontTitle);
+            if (g_bgBrush) DeleteObject(g_bgBrush);
+            if (g_panelBrush) DeleteObject(g_panelBrush);
             PostQuitMessage(0);
             return 0;
     }
@@ -504,7 +582,7 @@ int RunGui() {
 
     HWND hwnd = CreateWindowW(L"BfmeOptimizerWnd", L"BFME2 / RotWK / Edain Optimizer",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 568, 440, nullptr, nullptr, wc.hInstance, nullptr);
+        CW_USEDEFAULT, CW_USEDEFAULT, 586, 480, nullptr, nullptr, wc.hInstance, nullptr);
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
