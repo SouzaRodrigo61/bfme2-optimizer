@@ -17,6 +17,7 @@ namespace {
 
 struct Config {
     bool enableLfh = true;
+    bool enableFastAllocator = true;
     bool enableTimer1ms = true;
     bool highPriority = true;
     bool disablePowerThrottling = true;
@@ -39,6 +40,10 @@ using FnWSASocketA = SOCKET(WSAAPI*)(int af, int type, int protocol, LPWSAPROTOC
 using FnWSASocketW = SOCKET(WSAAPI*)(int af, int type, int protocol, LPWSAPROTOCOL_INFOW lpProtocolInfo, GROUP g, DWORD dwFlags);
 using FnSetSockOpt = int(WSAAPI*)(SOCKET s, int level, int optname, const char* optval, int optlen);
 using FnHeapCreate = HANDLE(WINAPI*)(DWORD flOptions, SIZE_T dwInitialSize, SIZE_T dwMaximumSize);
+using FnMalloc = void*(__cdecl*)(size_t size);
+using FnCalloc = void*(__cdecl*)(size_t count, size_t size);
+using FnRealloc = void*(__cdecl*)(void* ptr, size_t newSize);
+using FnFree = void(__cdecl*)(void* ptr);
 
 FnDirectInput8Create g_pDirectInput8Create = nullptr;
 FnDllCanUnloadNow g_pDllCanUnloadNow = nullptr;
@@ -51,6 +56,10 @@ FnWSASocketA g_origWSASocketA = nullptr;
 FnWSASocketW g_origWSASocketW = nullptr;
 FnSetSockOpt g_origSetSockOpt = nullptr;
 FnHeapCreate g_origHeapCreate = nullptr;
+FnMalloc g_origMalloc = nullptr;
+FnCalloc g_origCalloc = nullptr;
+FnRealloc g_origRealloc = nullptr;
+FnFree g_origFree = nullptr;
 
 wchar_t g_iniPath[MAX_PATH]{};
 wchar_t g_logPath[MAX_PATH]{};
@@ -85,6 +94,7 @@ void InitPaths(HMODULE self) {
 void LoadConfig() {
     if (!g_iniPath[0]) return;
     g_cfg.enableLfh = GetPrivateProfileIntW(L"Optimization", L"EnableLFH", 1, g_iniPath) != 0;
+    g_cfg.enableFastAllocator = GetPrivateProfileIntW(L"Optimization", L"EnableFastAllocator", 1, g_iniPath) != 0;
     g_cfg.enableTimer1ms = GetPrivateProfileIntW(L"Optimization", L"EnableTimer1ms", 1, g_iniPath) != 0;
     g_cfg.highPriority = GetPrivateProfileIntW(L"Optimization", L"HighPriority", 1, g_iniPath) != 0;
     g_cfg.disablePowerThrottling = GetPrivateProfileIntW(L"Optimization", L"DisablePowerThrottling", 1, g_iniPath) != 0;
@@ -166,6 +176,150 @@ HANDLE WINAPI HookHeapCreate(DWORD flOptions, SIZE_T dwInitialSize, SIZE_T dwMax
     return h;
 }
 
+// --- Fast Contiguous Small-Block Arena Allocator (O(1) pointer-range safe) ---
+constexpr size_t ARENA_BYTES = 64u * 1024u * 1024u; // 64 MB dedicated fast small-block arena
+constexpr int NUM_BINS = 12;
+constexpr size_t BIN_SIZES[NUM_BINS] = {16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768};
+constexpr uint32_t BLOCK_MAGIC = 0x42464D45u;
+
+struct BlockHeader {
+    uint32_t magic;
+    uint32_t binIndex;
+    uint32_t reqSize;
+    uint32_t reserved;
+};
+
+struct FreeNode {
+    FreeNode* next;
+};
+
+std::uintptr_t g_arenaStart = 0;
+std::uintptr_t g_arenaEnd = 0;
+std::uintptr_t g_arenaBump = 0;
+SRWLOCK g_bumpLock = SRWLOCK_INIT;
+SRWLOCK g_binLocks[NUM_BINS]{};
+FreeNode* g_binFree[NUM_BINS]{};
+volatile LONG g_fastAllocCount = 0;
+
+bool InitFastArena() {
+    if (g_arenaStart) return true;
+    void* mem = VirtualAlloc(nullptr, ARENA_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!mem) return false;
+    g_arenaStart = reinterpret_cast<std::uintptr_t>(mem);
+    g_arenaEnd = g_arenaStart + ARENA_BYTES;
+    g_arenaBump = g_arenaStart;
+    for (int i = 0; i < NUM_BINS; ++i) {
+        InitializeSRWLock(&g_binLocks[i]);
+    }
+    LogMsg("[bfme_opt] FastArena initialized (64 MB @ 0x%p)", mem);
+    return true;
+}
+
+int PickBin(size_t size) {
+    for (int i = 0; i < NUM_BINS; ++i) {
+        if (size <= BIN_SIZES[i]) return i;
+    }
+    return -1;
+}
+
+void* FastAlloc(size_t size) {
+    if (!g_arenaStart) return nullptr;
+    size_t actual = size == 0 ? 1 : size;
+    int bin = PickBin(actual);
+    if (bin < 0) return nullptr;
+
+    AcquireSRWLockExclusive(&g_binLocks[bin]);
+    FreeNode* node = g_binFree[bin];
+    if (node) {
+        g_binFree[bin] = node->next;
+        ReleaseSRWLockExclusive(&g_binLocks[bin]);
+        auto* hdr = reinterpret_cast<BlockHeader*>(reinterpret_cast<std::uintptr_t>(node) - sizeof(BlockHeader));
+        hdr->reqSize = static_cast<uint32_t>(actual);
+        InterlockedIncrement(&g_fastAllocCount);
+        return node;
+    }
+    ReleaseSRWLockExclusive(&g_binLocks[bin]);
+
+    size_t total = sizeof(BlockHeader) + BIN_SIZES[bin];
+    AcquireSRWLockExclusive(&g_bumpLock);
+    if (g_arenaBump + total > g_arenaEnd) {
+        ReleaseSRWLockExclusive(&g_bumpLock);
+        return nullptr;
+    }
+    auto* hdr = reinterpret_cast<BlockHeader*>(g_arenaBump);
+    g_arenaBump += total;
+    ReleaseSRWLockExclusive(&g_bumpLock);
+
+    hdr->magic = BLOCK_MAGIC;
+    hdr->binIndex = static_cast<uint32_t>(bin);
+    hdr->reqSize = static_cast<uint32_t>(actual);
+    hdr->reserved = 0;
+    InterlockedIncrement(&g_fastAllocCount);
+    return reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(hdr) + sizeof(BlockHeader));
+}
+
+bool FastFree(void* ptr) {
+    auto p = reinterpret_cast<std::uintptr_t>(ptr);
+    if (p < g_arenaStart || p >= g_arenaEnd) return false;
+    auto* hdr = reinterpret_cast<BlockHeader*>(p - sizeof(BlockHeader));
+    if (hdr->magic != BLOCK_MAGIC || hdr->binIndex >= NUM_BINS) return true;
+    int bin = static_cast<int>(hdr->binIndex);
+    auto* node = reinterpret_cast<FreeNode*>(ptr);
+    AcquireSRWLockExclusive(&g_binLocks[bin]);
+    node->next = g_binFree[bin];
+    g_binFree[bin] = node;
+    ReleaseSRWLockExclusive(&g_binLocks[bin]);
+    return true;
+}
+
+void* __cdecl HookMalloc(size_t size) {
+    if (void* p = FastAlloc(size)) return p;
+    return g_origMalloc(size);
+}
+
+void* __cdecl HookCalloc(size_t count, size_t size) {
+    if (count != 0 && size > (SIZE_MAX / count)) return nullptr;
+    size_t total = count * size;
+    if (void* p = FastAlloc(total)) {
+        std::memset(p, 0, total);
+        return p;
+    }
+    return g_origCalloc(count, size);
+}
+
+void __cdecl HookFree(void* ptr) {
+    if (!ptr) return;
+    if (FastFree(ptr)) return;
+    g_origFree(ptr);
+}
+
+void* __cdecl HookRealloc(void* ptr, size_t newSize) {
+    if (!ptr) return HookMalloc(newSize);
+    if (newSize == 0) {
+        HookFree(ptr);
+        return nullptr;
+    }
+    auto p = reinterpret_cast<std::uintptr_t>(ptr);
+    if (p >= g_arenaStart && p < g_arenaEnd) {
+        auto* hdr = reinterpret_cast<BlockHeader*>(p - sizeof(BlockHeader));
+        if (hdr->magic == BLOCK_MAGIC && hdr->binIndex < NUM_BINS) {
+            size_t cap = BIN_SIZES[hdr->binIndex];
+            if (newSize <= cap) {
+                hdr->reqSize = static_cast<uint32_t>(newSize);
+                return ptr;
+            }
+            void* next = HookMalloc(newSize);
+            if (!next) return nullptr;
+            size_t copyBytes = hdr->reqSize < newSize ? hdr->reqSize : newSize;
+            std::memcpy(next, ptr, copyBytes);
+            FastFree(ptr);
+            return next;
+        }
+        return nullptr;
+    }
+    return g_origRealloc(ptr, newSize);
+}
+
 bool PatchIatSlot(void** slot, void* replacement, void** originalOut) {
     if (!slot || !replacement) return false;
     DWORD oldProt = 0;
@@ -193,6 +347,7 @@ void InstallNetworkHooks() {
     HMODULE hWsock32 = GetModuleHandleA("wsock32.dll");
     HMODULE hWs2_32 = GetModuleHandleA("ws2_32.dll");
     HMODULE hKernel32 = GetModuleHandleA("kernel32.dll");
+    HMODULE hMsvcr71 = GetModuleHandleA("msvcr71.dll");
     void* targetSocket1 = hWsock32 ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "socket")) : nullptr;
     void* targetSocket2 = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "socket")) : nullptr;
     void* targetWSASocketA = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "WSASocketA")) : nullptr;
@@ -200,6 +355,10 @@ void InstallNetworkHooks() {
     void* targetSetSockOpt1 = hWsock32 ? reinterpret_cast<void*>(GetProcAddress(hWsock32, "setsockopt")) : nullptr;
     void* targetSetSockOpt2 = hWs2_32 ? reinterpret_cast<void*>(GetProcAddress(hWs2_32, "setsockopt")) : nullptr;
     void* targetHeapCreate = hKernel32 ? reinterpret_cast<void*>(GetProcAddress(hKernel32, "HeapCreate")) : nullptr;
+    void* targetMalloc = (g_cfg.enableFastAllocator && hMsvcr71) ? reinterpret_cast<void*>(GetProcAddress(hMsvcr71, "malloc")) : nullptr;
+    void* targetCalloc = (g_cfg.enableFastAllocator && hMsvcr71) ? reinterpret_cast<void*>(GetProcAddress(hMsvcr71, "calloc")) : nullptr;
+    void* targetRealloc = (g_cfg.enableFastAllocator && hMsvcr71) ? reinterpret_cast<void*>(GetProcAddress(hMsvcr71, "realloc")) : nullptr;
+    void* targetFree = (g_cfg.enableFastAllocator && hMsvcr71) ? reinterpret_cast<void*>(GetProcAddress(hMsvcr71, "free")) : nullptr;
 
     auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + impDir.VirtualAddress);
     int hooked = 0;
@@ -207,7 +366,8 @@ void InstallNetworkHooks() {
         const char* dllName = reinterpret_cast<const char*>(base + imp->Name);
         if (_stricmp(dllName, "wsock32.dll") != 0 &&
             _stricmp(dllName, "ws2_32.dll") != 0 &&
-            _stricmp(dllName, "kernel32.dll") != 0) {
+            _stricmp(dllName, "kernel32.dll") != 0 &&
+            _stricmp(dllName, "msvcr71.dll") != 0) {
             continue;
         }
         auto* ft = reinterpret_cast<IMAGE_THUNK_DATA32*>(base + imp->FirstThunk);
@@ -224,6 +384,14 @@ void InstallNetworkHooks() {
                 if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookSetSockOpt), reinterpret_cast<void**>(&g_origSetSockOpt))) ++hooked;
             } else if (targetHeapCreate && cur == targetHeapCreate) {
                 if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookHeapCreate), reinterpret_cast<void**>(&g_origHeapCreate))) ++hooked;
+            } else if (targetMalloc && cur == targetMalloc) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookMalloc), reinterpret_cast<void**>(&g_origMalloc))) ++hooked;
+            } else if (targetCalloc && cur == targetCalloc) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookCalloc), reinterpret_cast<void**>(&g_origCalloc))) ++hooked;
+            } else if (targetRealloc && cur == targetRealloc) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookRealloc), reinterpret_cast<void**>(&g_origRealloc))) ++hooked;
+            } else if (targetFree && cur == targetFree) {
+                if (PatchIatSlot(slot, reinterpret_cast<void*>(&HookFree), reinterpret_cast<void**>(&g_origFree))) ++hooked;
             }
         }
     }
@@ -300,6 +468,9 @@ void ApplyOptimizations() {
     }
     if (g_cfg.enableLfh) {
         EnableLowFragmentationHeap();
+    }
+    if (g_cfg.enableFastAllocator) {
+        InitFastArena();
     }
     InstallNetworkHooks();
 }
