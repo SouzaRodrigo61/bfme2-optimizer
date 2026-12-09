@@ -19,6 +19,7 @@ def read_big_entry(path, target):
     raise RuntimeError(f"{target} not found in {path}")
 
 def write_big4(out_path, entries):
+    entries = sorted(entries, key=lambda e: e[0].lower())
     header_size = 16 + sum(8 + len(n.encode("latin1")) + 1 for n, _ in entries)
     total_size = header_size + sum(len(d) for _, d in entries)
     with open(out_path, "wb") as f:
@@ -47,22 +48,39 @@ gamedata_patched = patch_text(gamedata_raw, [
     ("MaxParticleCount      = 2500", "MaxParticleCount      = 1200"),
     ("NetworkRunAheadSlack              = 10", "NetworkRunAheadSlack              = 15"),
     ("NetworkDisconnectTime             = 15000", "NetworkDisconnectTime             = 30000"),
-    ("MaxPathfindCellsPerFrame            = 4000", "MaxPathfindCellsPerFrame            = 24000"),
+    ("MaxPathfindCellsPerFrame            = 4000", "MaxPathfindCellsPerFrame            = 40000"),
+    ("MaxCellsFindMeleeEngagementLocation = 50", "MaxCellsFindMeleeEngagementLocation = 100"),
 ])
 
 aidata_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\default\aidata.ini").decode("latin1")
 aidata_patched = patch_text(aidata_raw, [
     ("TeamsWealthyRate               = 2.0", "TeamsWealthyRate               = 1.5"),
+    ("GuardChaseUnitsDuration        = 2000", "GuardChaseUnitsDuration        = 1200"),
     ("GuardEnemyScanRate             = 600", "GuardEnemyScanRate             = 800"),
     ("GuardEnemyReturnScanRate       = 200", "GuardEnemyReturnScanRate       = 600"),
     ("AlertRangeModifier             = 2.5", "AlertRangeModifier             = 1.6"),
     ("AggressiveRangeModifier        = 4.5", "AggressiveRangeModifier        = 2.5"),
     ("MaxRecruitRadius               = 1200.0", "MaxRecruitRadius               = 700.0"),
+    ("MaxRetaliateDistance   = 550.0", "MaxRetaliateDistance   = 400.0"),
+])
+
+skirmish_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\default\skirmishaidata.ini").decode("latin1")
+skirmish_patched = patch_text(skirmish_raw, [
+    # InfantryCombatChain: prioritize PIKEMAN (120) and ARCHER (120)
+    ("TargetPriorityModifiers = 0 10 50.0 100.0 500.0 0.0 30.0 0.0 0.0 60.0 -1.0 -1.0 -1.0 -1.0",
+     "TargetPriorityModifiers = 0 20 120.0 120.0 500.0 0.0 30.0 0.0 0.0 60.0 -1.0 -1.0 -1.0 -1.0"),
+    # ArcherCombatChain: prioritize PIKEMAN (120) and INFANTRY (60) over chasing cavalry
+    ("TargetPriorityModifiers = 100.0 0.0 10.0 0.0 -1.0 0.0 5.0 0.0 50.0 30.0 800.0 900.0 500.0",
+     "TargetPriorityModifiers = 40.0 60.0 120.0 10.0 -1.0 0.0 5.0 0.0 50.0 30.0 800.0 900.0 500.0"),
+    # HeroCombatChain: prioritize enemy HERO (220) instead of wandering after creeps
+    ("TargetPriorityModifiers = 100.0 100.0 50.0 100.0 100.0 10.0 5.0 0.0 300.0 250.0 -1.0 -1.0 -1.0 -1.0",
+     "TargetPriorityModifiers = 100.0 100.0 220.0 100.0 100.0 10.0 5.0 0.0 300.0 100.0 -1.0 -1.0 -1.0 -1.0"),
 ])
 
 out_big = r"C:\Users\Rodrigo-Computador\orca\projects\bfme2-mod\dist\______edain_4k_perf.big"
 write_big4(out_big, [
     (r"data\ini\gamedata.ini", gamedata_patched.encode("latin1")),
     (r"data\ini\default\aidata.ini", aidata_patched.encode("latin1")),
+    (r"data\ini\default\skirmishaidata.ini", skirmish_patched.encode("latin1")),
 ])
-print("Wrote", out_big, "gamedata=", len(gamedata_patched), "aidata=", len(aidata_patched))
+print("Wrote", out_big, "gamedata=", len(gamedata_patched), "aidata=", len(aidata_patched), "skirmish=", len(skirmish_patched))
