@@ -46,14 +46,33 @@ gamedata_patched = patch_text(gamedata_raw, [
     ("UseSimpleHordeDecals        = No", "UseSimpleHordeDecals        = Yes"),
     ("TerrainLODTargetTimeMS      = 45", "TerrainLODTargetTimeMS      = 33"),
     ("MaxParticleCount      = 2500", "MaxParticleCount      = 1200"),
+    ("MaxFieldParticleCount = 30", "MaxFieldParticleCount = 15"),
+    ("MakeTrackMarks               = Yes", "MakeTrackMarks               = No"),
+    ("MaxTerrainTracks             = 100", "MaxTerrainTracks             = 0"),
+    ("AnimationSharingCap              = 100", "AnimationSharingCap              = 60"),
+    ("AnimationSharingFrameTolerance   = 5", "AnimationSharingFrameTolerance   = 8"),
     ("NetworkRunAheadSlack              = 10", "NetworkRunAheadSlack              = 15"),
     ("NetworkDisconnectTime             = 15000", "NetworkDisconnectTime             = 30000"),
     ("MaxPathfindCellsPerFrame            = 4000", "MaxPathfindCellsPerFrame            = 40000"),
     ("MaxCellsFindMeleeEngagementLocation = 50", "MaxCellsFindMeleeEngagementLocation = 100"),
+    ("MaxCellsAdjustDestination           = 400", "MaxCellsAdjustDestination           = 800"),
+    ("MaxCellsAdjustHordeMeleeDestination = 200", "MaxCellsAdjustHordeMeleeDestination = 400"),
+    ("MaxCellsAdjustTargetDestination     = 400", "MaxCellsAdjustTargetDestination     = 800"),
+    ("MaxCellsAdjustToPossibleDestination = 400", "MaxCellsAdjustToPossibleDestination = 800"),
+    ("MaxCellsAdjustToMeleeDestination    = 400", "MaxCellsAdjustToMeleeDestination    = 800"),
+    ("MaxCellsAdjustToNearestGroundCell   = 400", "MaxCellsAdjustToNearestGroundCell   = 800"),
+    ("MaxCellsAdjustToNearestValidCell    = 400", "MaxCellsAdjustToNearestValidCell    = 800"),
+    ("MaxCellsPatchPath                   = 2000", "MaxCellsPatchPath                   = 4000"),
+    ("MaxCellsFindPathLimit               = 15000", "MaxCellsFindPathLimit               = 30000"),
+    ("MaxCellsFindAttackPath              = 2500", "MaxCellsFindAttackPath              = 5000"),
+    ("MaxCellsFindAttackPathSideways      = 2500", "MaxCellsFindAttackPathSideways      = 5000"),
+    ("MaxCellsToExamineTowardsGoal        = 25000", "MaxCellsToExamineTowardsGoal        = 50000"),
 ])
 
 aidata_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\default\aidata.ini").decode("latin1")
 aidata_patched = patch_text(aidata_raw, [
+    ("StructureSeconds               = 100.0", "StructureSeconds               = 60.0"),
+    ("TeamSeconds                    = 15", "TeamSeconds                    = 12"),
     ("TeamsWealthyRate               = 2.0", "TeamsWealthyRate               = 1.5"),
     ("GuardInnerModifierHuman        = 1.3", "GuardInnerModifierHuman        = 1.6"),
     ("GuardChaseUnitsDuration        = 2000", "GuardChaseUnitsDuration        = 1200"),
@@ -63,11 +82,22 @@ aidata_patched = patch_text(aidata_raw, [
     ("AggressiveRangeModifier        = 4.5", "AggressiveRangeModifier        = 2.5"),
     ("MaxRecruitRadius               = 1200.0", "MaxRecruitRadius               = 700.0"),
     ("ForceIdleMSEC                  = 200", "ForceIdleMSEC                  = 67"),
+    ("RepulsedDistance = 60.0", "RepulsedDistance = 120.0"),
+    ("InfantryPathfindDiameter = 6", "InfantryPathfindDiameter = 3"),
+    ("VehiclePathfindDiameter  = 6", "VehiclePathfindDiameter  = 4"),
+    ("RebuildDelayTimeSeconds = 30", "RebuildDelayTimeSeconds = 15"),
     ("MaxRetaliateDistance   = 550.0", "MaxRetaliateDistance   = 400.0"),
+    ("MeleeApproachDist      = 48.0", "MeleeApproachDist      = 30.0"),
+    ("MeleeApproachTolerance = 20.0", "MeleeApproachTolerance = 10.0"),
+    ("FormationEnemyDistance   = 500.0", "FormationEnemyDistance   = 250.0"),
+    ("FormationColumnWidth     = 60.0", "FormationColumnWidth     = 42.0"),
+    ("FormationRowDepth        = 55.0", "FormationRowDepth        = 40.0"),
+    ("FormationSquadSpacing    = 30.0", "FormationSquadSpacing    = 18.0"),
 ])
 
 skirmish_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\default\skirmishaidata.ini").decode("latin1")
 skirmish_patched = patch_text(skirmish_raw, [
+    ("SpecialPowerActivationProbability    = 1 : 2", "SpecialPowerActivationProbability    = 3 : 4"),
     # InfantryCombatChain: prioritize PIKEMAN (120) and ARCHER (120)
     ("TargetPriorityModifiers = 0 10 50.0 100.0 500.0 0.0 30.0 0.0 0.0 60.0 -1.0 -1.0 -1.0 -1.0",
      "TargetPriorityModifiers = 0 20 120.0 120.0 500.0 0.0 30.0 0.0 0.0 60.0 -1.0 -1.0 -1.0 -1.0"),
