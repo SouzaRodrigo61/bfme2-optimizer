@@ -42,6 +42,7 @@ def patch_text(text, replacements):
 
 gamedata_raw = read_big_entry(r"C:\RotWK\__edain_data.big", r"data\ini\gamedata.ini").decode("latin1")
 gamedata_patched = patch_text(gamedata_raw, [
+    ("DefaultCameraMaxHeight         = 300.0", "DefaultCameraMaxHeight         = 380.0"),
     ("UseShadowVolumes            = Yes", "UseShadowVolumes            = No"),
     ("UseSimpleHordeDecals        = No", "UseSimpleHordeDecals        = Yes"),
     ("TerrainLODTargetTimeMS      = 45", "TerrainLODTargetTimeMS      = 33"),
