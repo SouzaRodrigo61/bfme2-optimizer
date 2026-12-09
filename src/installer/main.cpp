@@ -192,8 +192,6 @@ bool OptimizeOptionsIni(const fs::path& optionsIni, bool restore, bool mode4k) {
     changed |= SetIniValue(text, "HeatEffects", "no");
     changed |= SetIniValue(text, "IsThreadedLoad", "yes");
     changed |= SetIniValue(text, "HasSeenLogoMovies", "yes");
-    changed |= SetIniValue(text, "AudioLOD", mode4k ? "Medium" : "High");
-    changed |= SetIniValue(text, "UnitDecals", mode4k ? "no" : "yes");
     if (changed) {
         return WriteFileUtf8(optionsIni, text);
     }
