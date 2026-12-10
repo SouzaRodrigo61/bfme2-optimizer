@@ -9,3 +9,4 @@
 109 RCDATA "..\\..\\payload\\visual\\Vibrance.fx"
 110 RCDATA "..\\..\\payload\\visual\\AreaTex.png"
 111 RCDATA "..\\..\\payload\\visual\\SearchTex.png"
+112 RCDATA "..\\..\\payload\\visual\\Curves.fx"

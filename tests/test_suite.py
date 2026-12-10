@@ -68,6 +68,7 @@ def main():
     assert "MaxParticleCount=600" in gl
     assert "UseShadowVolumes=No" in gl
     assert "UseShadowDecals=No" in gl
+    assert "MaxTankTrackEdges=15" in gl
     assert "ModelLOD = UltraHigh" in gl
     print("  [ok] gamelod.ini invariants verified")
 

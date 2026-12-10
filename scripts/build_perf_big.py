@@ -108,6 +108,9 @@ gamelod_ultra = patch_text(gamelod_ultra, [
     ("UseShadowDecals=Yes", "UseShadowDecals=No"),
     ("UseShadowMapping = Yes", "UseShadowMapping = No"),
     ("ShadowLOD = UltraHigh", "ShadowLOD = Low"),
+    ("MaxTankTrackEdges=100", "MaxTankTrackEdges=15"),
+    ("MaxTankTrackOpaqueEdges=25", "MaxTankTrackOpaqueEdges=5"),
+    ("MaxTankTrackFadeDelay=60000", "MaxTankTrackFadeDelay=10000"),
 ])
 gamelod_patched = gamelod_head + gamelod_ultra
 
